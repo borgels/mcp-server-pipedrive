@@ -38,9 +38,9 @@ A [Model Context Protocol](https://modelcontextprotocol.io) server for [Pipedriv
 | `pipedrive_add_note` *(write)* | Add a note to a deal, person or organization. |
 | `pipedrive_update_note` *(write)* | Replace a note's text; the answer holds the old text. |
 | `pipedrive_delete_deal` *(destructive)* | Delete an open deal (Pipedrive keeps it 30 days). Reads the deal, its activities, notes, e-mails and files first; refuses a won or lost deal, or one with any of them. |
-| `pipedrive_delete_person` / `pipedrive_delete_organization` *(destructive)* | Delete a person or organization (kept 30 days). Reads its deals, activities, notes, e-mails and files first; refuses one with any of them. A list that cannot be read deletes nothing. |
+| `pipedrive_delete_person` / `pipedrive_delete_organization` *(destructive)* | Delete a person or organization (kept 30 days). Reads its deals (also as a participant), leads, activities, notes, e-mails and files, and an organization's persons, first; refuses one with any of them. A list that cannot be read deletes nothing. |
 | `pipedrive_delete_activity` *(destructive)* | Delete an activity (kept 30 days). Refuses one that is done, or whose `attendees` are not an empty list. |
-| `pipedrive_merge_persons` / `pipedrive_merge_organizations` *(destructive)* | Merge a duplicate (`mergeId`) into the record kept (`keepId`, sent as `merge_with_id`); its deals, activities and notes move along. Reads both first; refuses the same record twice or a deleted one. Cannot be undone. |
+| `pipedrive_merge_persons` / `pipedrive_merge_organizations` *(destructive)* | Merge a duplicate (`mergeId`) into the record kept (`keepId`, sent as `merge_with_id`); its deals, activities and notes move along. Reads both first; refuses the same record twice or a deleted one. Cannot be undone, and the duplicate's id is gone; the answer holds the duplicate's values (`before`). |
 
 Every read gives on a fixed list of fields per record type (custom fields are left out: their keys mean nothing without the company's field settings); the write tools set only the fields in their input schema. Deals, persons, organizations, activities, pipelines and stages use API v2; notes and users exist only in API v1.
 

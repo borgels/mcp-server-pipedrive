@@ -798,18 +798,37 @@ const FILTER: Readonly<Record<Exclude<RecordType, 'activities'>, string>> = { de
 
 /**
  * What a deal, person or organization has that is history, one row read of
- * each: its deals (for a person or organization), activities, notes, mail
- * messages and files. A list that cannot be read (an error, an answer not
- * shaped as documented) throws, so nothing is deleted.
+ * each list. A list that cannot be read (an error, an answer not shaped as
+ * documented) throws, so nothing is deleted.
+ *
+ * - Deals: for a person, both `GET /api/v2/deals?person_id=` (the deal's
+ *   person) and `GET /api/v1/persons/{id}/deals?status=all_not_deleted`, which
+ *   Pipedrive documents as "Lists deals associated with a person" (API v1
+ *   reference, Persons), so a deal where the person is a participant counts
+ *   too. For an organization, `GET /api/v2/deals?org_id=` and
+ *   `GET /api/v1/organizations/{id}/deals?status=all_not_deleted` ("Lists
+ *   deals associated with an organization").
+ * - Leads: `GET /api/v1/leads?person_id=` or `?organization_id=` with
+ *   `archived_status=all` (API v1 reference, Leads: "Get all leads"; a lead
+ *   must be linked to a person or an organization).
+ * - Persons of an organization: `GET /api/v1/organizations/{id}/persons`
+ *   ("Lists persons associated with an organization").
+ * - Activities, notes, mail messages and files of the record.
  */
 async function historyOf(client: UpstreamClient, type: Exclude<RecordType, 'activities'>, recordId: number): Promise<string | undefined> {
   const filter = { [FILTER[type]]: recordId };
-  if (type !== 'deals' && (await hasAny(client, 'deals', filter))) return 'deals';
-  if (await hasAny(client, 'activities', filter)) return 'activities';
   const v1Has = async (path: string, query: Record<string, QueryValue> = {}) =>
     (parse(v1Any, await client.get(path, { ...query, start: 0, limit: 1 })).data ?? []).length > 0;
-  if (await v1Has(`${V1}/notes`, filter)) return 'notes';
   const own = `${V1}/${type}/${encodePathParam(String(recordId), 'id')}`;
+  if (type !== 'deals') {
+    if (await hasAny(client, 'deals', filter)) return 'deals';
+    if (await v1Has(`${own}/deals`, { status: 'all_not_deleted' })) return 'deals';
+    const leadFilter = type === 'persons' ? { person_id: recordId } : { organization_id: recordId };
+    if (await v1Has(`${V1}/leads`, { ...leadFilter, archived_status: 'all' })) return 'leads';
+  }
+  if (type === 'organizations' && (await v1Has(`${own}/persons`))) return 'persons';
+  if (await hasAny(client, 'activities', filter)) return 'activities';
+  if (await v1Has(`${V1}/notes`, filter)) return 'notes';
   if (await v1Has(`${own}/mailMessages`)) return 'e-mails';
   if (await v1Has(`${own}/files`)) return 'files';
   return undefined;
@@ -881,8 +900,10 @@ export async function mergeRecords(
   if (keep.is_deleted === true || duplicate.is_deleted === true) {
     throw new Error(`Refused: a deleted ${what} is not merged. Nothing was merged.`);
   }
+  // The duplicate's values as they were, so a wrong merge can be put right by hand.
+  const before = shape(type, duplicate);
   const raw = await client.put(`${V1}/${type}/${encodePathParam(String(input.mergeId), 'id')}/merge`, { merge_with_id: input.keepId });
   const answer = v2One(z.object({ id })).safeParse(nestedFailuresAsStatus(raw));
-  if (!answer.success) return { merged: true, keptId: input.keepId, mergedId: input.mergeId, note: MERGE_ANSWER_UNREADABLE };
-  return { merged: true, keptId: answer.data.data.id, mergedId: input.mergeId };
+  if (!answer.success) return { merged: true, keptId: input.keepId, mergedId: input.mergeId, before, note: MERGE_ANSWER_UNREADABLE };
+  return { merged: true, keptId: answer.data.data.id, mergedId: input.mergeId, before };
 }

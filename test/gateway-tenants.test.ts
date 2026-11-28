@@ -253,7 +253,8 @@ async function catalogFetch(input: string | URL | Request, init?: RequestInit): 
   if (method === 'PUT' && path.endsWith('/merge')) {
     return Response.json({ success: true, data: { id: (JSON.parse(String(init?.body)) as { merge_with_id: number }).merge_with_id } });
   }
-  if (/\/(mailMessages|files)$/.test(path)) return Response.json({ success: true, data: null });
+  if (/\/(mailMessages|files|deals|persons)$/.test(path) && path.startsWith('/api/v1/')) return Response.json({ success: true, data: null });
+  if (path === '/api/v1/leads') return Response.json({ success: true, data: [] });
   const deal = /^\/api\/v2\/deals\/(\d+)$/.exec(path)?.[1];
   if (deal && method === 'GET') return Response.json(record(deal, { status: 'open' }));
   const activity = /^\/api\/v2\/activities\/(\d+)$/.exec(path)?.[1];

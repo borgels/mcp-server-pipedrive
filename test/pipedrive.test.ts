@@ -658,6 +658,9 @@ describe('deletes and merges', () => {
   /** Routes for a record without history: no deals, activities, notes, e-mails or files. */
   const clean = (type: string, id: number) => ({
     [`GET ${V2}/deals`]: EMPTY_V2,
+    [`GET ${V1}/${type}/${id}/deals`]: EMPTY_V1,
+    [`GET ${V1}/leads`]: EMPTY_V1,
+    [`GET ${V1}/${type}/${id}/persons`]: EMPTY_V1,
     [`GET ${V2}/activities`]: EMPTY_V2,
     [`GET ${V1}/notes`]: EMPTY_V1,
     [`GET ${V1}/${type}/${id}/mailMessages`]: EMPTY_V1,
@@ -731,6 +734,44 @@ describe('deletes and merges', () => {
     expect(withDeal.calls.some(c => c.method === 'DELETE')).toBe(false);
   });
 
+  it('refuse a person who is a participant on a deal, or has a lead, and delete nothing; a list that cannot be read deletes nothing', async () => {
+    const cases: Array<Record<string, unknown>> = [
+      { [`GET ${V1}/persons/21/deals`]: ok([{ id: 23, status: 'won' }]) },
+      { [`GET ${V1}/leads`]: ok([{ id: 'adf21080-0e10-11eb-879b-05d71fb426ec' }]) },
+      { [`GET ${V1}/persons/21/deals`]: new Response('{}', { status: 500 }) },
+      { [`GET ${V1}/leads`]: new Response('{}', { status: 403 }) },
+    ];
+    for (const routes of cases) {
+      const { gw, calls } = pipedrive({ [`GET ${V2}/persons/21`]: ok(PERSON), ...clean('persons', 21), ...routes });
+      expect((await call(gw, 'delete_person', { personId: 21 })).isError, JSON.stringify(Object.keys(routes))).toBe(true);
+      expect(calls.some(c => c.method === 'DELETE')).toBe(false);
+    }
+    const { gw, calls } = pipedrive({ [`GET ${V2}/persons/21`]: ok(PERSON), ...clean('persons', 21) });
+    await call(gw, 'delete_person', { personId: 21 });
+    const deals = calls.find(c => c.path === `${V1}/persons/21/deals`);
+    expect(deals?.query.get('status')).toBe('all_not_deleted');
+    const leads = calls.find(c => c.path === `${V1}/leads`);
+    expect([leads?.query.get('person_id'), leads?.query.get('archived_status')]).toEqual(['21', 'all']);
+  });
+
+  it('refuse an organization with persons, a lead or an associated deal, and delete nothing', async () => {
+    const org = { id: 22, name: 'Eksempel ApS', is_deleted: false };
+    const cases: Array<Record<string, unknown>> = [
+      { [`GET ${V1}/organizations/22/persons`]: ok([{ id: 21 }]) },
+      { [`GET ${V1}/leads`]: ok([{ id: 'adf21080-0e10-11eb-879b-05d71fb426ec' }]) },
+      { [`GET ${V1}/organizations/22/deals`]: ok([{ id: 23 }]) },
+      { [`GET ${V1}/organizations/22/persons`]: new Response('{}', { status: 500 }) },
+    ];
+    for (const routes of cases) {
+      const { gw, calls } = pipedrive({ [`GET ${V2}/organizations/22`]: ok(org), ...clean('organizations', 22), ...routes });
+      expect((await call(gw, 'delete_organization', { orgId: 22 })).isError, JSON.stringify(Object.keys(routes))).toBe(true);
+      expect(calls.some(c => c.method === 'DELETE')).toBe(false);
+    }
+    const { gw, calls } = pipedrive({ [`GET ${V2}/organizations/22`]: ok(org), ...clean('organizations', 22) });
+    await call(gw, 'delete_organization', { orgId: 22 });
+    expect(calls.find(c => c.path === `${V1}/leads`)?.query.get('organization_id')).toBe('22');
+  });
+
   it('delete an organization without history, and refuse one with an e-mail', async () => {
     const org = { id: 22, name: 'Eksempel ApS', is_deleted: false };
     const { gw, calls } = pipedrive({ [`GET ${V2}/organizations/22`]: ok(org), ...clean('organizations', 22) });
@@ -769,7 +810,8 @@ describe('deletes and merges', () => {
     });
     const result = await call(gw, 'merge_persons', { keepId: 21, mergeId: 27 });
     expect(result.isError).toBeUndefined();
-    expect(result.structuredContent).toEqual({ merged: true, keptId: 21, mergedId: 27 });
+    expect(result.structuredContent).toMatchObject({ merged: true, keptId: 21, mergedId: 27, before: { id: 27, name: 'Testa Person' } });
+    expect((result.structuredContent as { before: Record<string, unknown> }).before).not.toHaveProperty('custom_fields');
     expect(calls.at(-1)).toMatchObject({ method: 'PUT', path: `${V1}/persons/27/merge`, body: { merge_with_id: 21 } });
   });
 

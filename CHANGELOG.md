@@ -8,7 +8,9 @@
   - `pipedrive_delete_deal`: refuses a deal that is won or lost (or whose
     status is not given), or that has any activity, note, e-mail or file.
   - `pipedrive_delete_person` and `pipedrive_delete_organization`: refuse one
-    with any deal, activity, note, e-mail or file.
+    with any deal (also one where the person is a participant, read with
+    `GET /api/v1/persons/{id}/deals`), lead (`archived_status=all`),
+    activity, note, e-mail or file, and an organization with persons.
   - `pipedrive_delete_activity`: refuses an activity that is done, or whose
     `attendees` are not given as an empty list.
   - A list that cannot be read (an error, an answer not shaped as documented)
@@ -16,7 +18,8 @@
 - `pipedrive_merge_persons` and `pipedrive_merge_organizations` (v1
   `PUT /{type}/{mergeId}/merge` with `merge_with_id = keepId`), annotated
   destructive: both records are read first; the same record twice or a
-  deleted one is refused. A merge cannot be undone.
+  deleted one is refused. A merge cannot be undone, and the duplicate's id is
+  gone; the answer holds the duplicate's values as they were (`before`).
 - Notes are not deleted by any tool: a note on a deal, person or organization
   is part of its history.
 - The client's fixed list of writes gets `DELETE /api/v2/{deals|persons|

@@ -678,7 +678,7 @@ export const PIPEDRIVE_TOOLS: ToolDefinition[] = [
   defineTool({
     name: 'pipedrive_delete_person',
     title: 'Delete person (Pipedrive)',
-    description: `Delete a person without history. Pipedrive marks the person deleted and removes it for good after 30 days; until then a user can restore it in Pipedrive. Reads the person, their deals, activities, notes, e-mails and files first, and refuses a person with any of them, or one already deleted: that is history. To clean up a duplicate, merge_persons keeps the history. ${WRITE_NOTE}`,
+    description: `Delete a person without history. Pipedrive marks the person deleted and removes it for good after 30 days; until then a user can restore it in Pipedrive. Reads the person, their deals (also those where the person is a participant), leads, activities, notes, e-mails and files first, and refuses a person with any of them, or one already deleted: that is history. To clean up a duplicate, merge_persons keeps the history. ${WRITE_NOTE}`,
     inputShape: { personId: idSchema('The person (from search_persons).') },
     annotations: DELETE_TOOL_ANNOTATIONS,
     returnsUpstreamContent: false,
@@ -686,6 +686,8 @@ export const PIPEDRIVE_TOOLS: ToolDefinition[] = [
     upstream: [
       { access: 'read', method: 'GET', path: `${V2}/persons/{personId}` },
       { access: 'read', method: 'GET', path: `${V2}/deals` },
+      { access: 'read', method: 'GET', path: `${V1}/persons/{personId}/deals` },
+      { access: 'read', method: 'GET', path: `${V1}/leads` },
       { access: 'read', method: 'GET', path: `${V2}/activities` },
       { access: 'read', method: 'GET', path: `${V1}/notes` },
       { access: 'read', method: 'GET', path: `${V1}/persons/{personId}/mailMessages` },
@@ -698,7 +700,7 @@ export const PIPEDRIVE_TOOLS: ToolDefinition[] = [
   defineTool({
     name: 'pipedrive_delete_organization',
     title: 'Delete organization (Pipedrive)',
-    description: `Delete an organization without history. Pipedrive marks it deleted and removes it for good after 30 days; until then a user can restore it in Pipedrive. Reads the organization, its deals, activities, notes, e-mails and files first, and refuses one with any of them, or one already deleted: that is history. To clean up a duplicate, merge_organizations keeps the history. ${WRITE_NOTE}`,
+    description: `Delete an organization without history. Pipedrive marks it deleted and removes it for good after 30 days; until then a user can restore it in Pipedrive. Reads the organization, its deals, leads, persons, activities, notes, e-mails and files first, and refuses one with any of them, or one already deleted: that is history. To clean up a duplicate, merge_organizations keeps the history. ${WRITE_NOTE}`,
     inputShape: { orgId: idSchema('The organization (from search_organizations).') },
     annotations: DELETE_TOOL_ANNOTATIONS,
     returnsUpstreamContent: false,
@@ -706,6 +708,9 @@ export const PIPEDRIVE_TOOLS: ToolDefinition[] = [
     upstream: [
       { access: 'read', method: 'GET', path: `${V2}/organizations/{orgId}` },
       { access: 'read', method: 'GET', path: `${V2}/deals` },
+      { access: 'read', method: 'GET', path: `${V1}/organizations/{orgId}/deals` },
+      { access: 'read', method: 'GET', path: `${V1}/leads` },
+      { access: 'read', method: 'GET', path: `${V1}/organizations/{orgId}/persons` },
       { access: 'read', method: 'GET', path: `${V2}/activities` },
       { access: 'read', method: 'GET', path: `${V1}/notes` },
       { access: 'read', method: 'GET', path: `${V1}/organizations/{orgId}/mailMessages` },
@@ -733,7 +738,7 @@ export const PIPEDRIVE_TOOLS: ToolDefinition[] = [
   defineTool({
     name: 'pipedrive_merge_persons',
     title: 'Merge two persons (Pipedrive)',
-    description: `Merge a duplicate person into the person kept: where the two differ, the kept person's values win, the duplicate's deals, activities and notes move to the kept person, and the duplicate is gone. This cannot be undone. Reads both persons first and refuses the same person twice or a deleted one. ${WRITE_NOTE}`,
+    description: `Merge a duplicate person into the person kept: where the two differ, the kept person's values win, the duplicate's deals, activities and notes move to the kept person, and the duplicate and its id are gone (links to that id stop working). This cannot be undone; the answer holds the duplicate's values as they were (before). Reads both persons first and refuses the same person twice or a deleted one. ${WRITE_NOTE}`,
     inputShape: {
       keepId: idSchema('The person to keep (from search_persons).'),
       mergeId: idSchema('The duplicate, merged into the person kept and then gone.'),
@@ -753,7 +758,7 @@ export const PIPEDRIVE_TOOLS: ToolDefinition[] = [
   defineTool({
     name: 'pipedrive_merge_organizations',
     title: 'Merge two organizations (Pipedrive)',
-    description: `Merge a duplicate organization into the organization kept: where the two differ, the kept organization's values win, the duplicate's persons, deals, activities and notes move to the kept one, and the duplicate is gone. This cannot be undone. Reads both organizations first and refuses the same organization twice or a deleted one. ${WRITE_NOTE}`,
+    description: `Merge a duplicate organization into the organization kept: where the two differ, the kept organization's values win, the duplicate's persons, deals, activities and notes move to the kept one, and the duplicate and its id are gone (links to that id stop working). This cannot be undone; the answer holds the duplicate's values as they were (before). Reads both organizations first and refuses the same organization twice or a deleted one. ${WRITE_NOTE}`,
     inputShape: {
       keepId: idSchema('The organization to keep (from search_organizations).'),
       mergeId: idSchema('The duplicate, merged into the organization kept and then gone.'),
