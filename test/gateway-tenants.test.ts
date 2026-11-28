@@ -230,6 +230,12 @@ const SAMPLE_INPUTS: Record<string, GatewayJsonObject> = {
   update_activity: { activityId: 25, done: true },
   add_note: { on: 'organization', recordId: 22, content: 'Ringede i dag.' },
   update_note: { noteId: 26, content: 'Ringede i dag kl. 14.' },
+  delete_deal: { dealId: 23 },
+  delete_person: { personId: 21 },
+  delete_organization: { orgId: 22 },
+  delete_activity: { activityId: 25 },
+  merge_persons: { keepId: 21, mergeId: 27 },
+  merge_organizations: { keepId: 22, mergeId: 28 },
 };
 
 /** The id a created record gets in catalogFetch. */
@@ -243,6 +249,20 @@ async function catalogFetch(input: string | URL | Request, init?: RequestInit): 
   if (path === '/api/v1/users' || path === '/api/v1/notes' && method === 'GET') return Response.json({ success: true, data: [] });
   if (/\/search$/.test(path)) return Response.json({ success: true, data: { items: [] }, additional_data: { next_cursor: null } });
   if (method === 'POST') return Response.json({ success: true, data: { id: Number(CREATED_ID) } });
+  if (method === 'DELETE') return Response.json({ success: true, data: { id: Number(/(\d+)$/.exec(path)?.[1]) } });
+  if (method === 'PUT' && path.endsWith('/merge')) {
+    return Response.json({ success: true, data: { id: (JSON.parse(String(init?.body)) as { merge_with_id: number }).merge_with_id } });
+  }
+  if (/\/(mailMessages|files|deals|persons)$/.test(path) && path.startsWith('/api/v1/')) return Response.json({ success: true, data: null });
+  if (path === '/api/v1/leads') return Response.json({ success: true, data: [] });
+  const v1Person = /^\/api\/v1\/persons\/(\d+)$/.exec(path)?.[1];
+  if (v1Person && method === 'GET') {
+    return Response.json({ success: true, data: { id: Number(v1Person), participant_open_deals_count: 0, participant_closed_deals_count: 0 } });
+  }
+  const deal = /^\/api\/v2\/deals\/(\d+)$/.exec(path)?.[1];
+  if (deal && method === 'GET') return Response.json(record(deal, { status: 'open' }));
+  const activity = /^\/api\/v2\/activities\/(\d+)$/.exec(path)?.[1];
+  if (activity && method === 'GET') return Response.json({ success: true, data: { id: Number(activity), done: false, attendees: [] } });
   if (/^\/api\/v2\/\w+$/.test(path)) return Response.json({ success: true, data: [], additional_data: { next_cursor: null } });
   const id = /^\/api\/v[12]\/\w+\/(\d+)$/.exec(path)?.[1];
   if (id) return Response.json(record(id));

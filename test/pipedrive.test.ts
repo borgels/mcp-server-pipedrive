@@ -639,11 +639,210 @@ describe('writes', () => {
     expect(JSON.stringify(result)).not.toContain('secret detail');
   });
 
-  it('never send a DELETE, a merge or a bulk change: only POST, PATCH and PUT on the fixed paths', () => {
-    expect(ALLOWED_WRITES.map(entry => entry.method).sort()).toEqual(['PATCH', 'POST', 'POST', 'PUT']);
+  it('send a DELETE or a merge only from the destructive tools, and never a bulk change', () => {
+    expect(ALLOWED_WRITES.map(entry => entry.method).sort()).toEqual(['DELETE', 'PATCH', 'POST', 'POST', 'PUT', 'PUT']);
     for (const entry of pipedriveToolCatalog) {
-      for (const operation of entry.upstream) expect(operation.path).not.toMatch(/merge|bulk|duplicate|users\/\{|fields|webhooks/);
+      for (const operation of entry.upstream) {
+        expect(operation.path).not.toMatch(/bulk|duplicate|users\/\{|fields|webhooks/);
+        if (operation.method === 'DELETE' || operation.path.endsWith('/merge')) expect(entry.riskLevel, entry.name).toBe('destructive');
+      }
     }
+    // Notes are history: no tool deletes one.
+    expect(pipedriveToolCatalog.some(entry => entry.upstream.some(op => op.method === 'DELETE' && op.path.includes('notes')))).toBe(false);
+  });
+});
+
+describe('deletes and merges', () => {
+  const EMPTY_V2 = ok([], { next_cursor: null });
+  const EMPTY_V1 = ok(null);
+  /** Routes for a record without history: no deals, activities, notes, e-mails or files. */
+  const clean = (type: string, id: number) => ({
+    [`GET ${V1}/${type}/${id}`]: ok({ id, participant_open_deals_count: 0, participant_closed_deals_count: 0 }),
+    [`GET ${V2}/deals`]: EMPTY_V2,
+    [`GET ${V1}/${type}/${id}/deals`]: EMPTY_V1,
+    [`GET ${V1}/leads`]: EMPTY_V1,
+    [`GET ${V1}/${type}/${id}/persons`]: EMPTY_V1,
+    [`GET ${V2}/activities`]: EMPTY_V2,
+    [`GET ${V1}/notes`]: EMPTY_V1,
+    [`GET ${V1}/${type}/${id}/mailMessages`]: EMPTY_V1,
+    [`GET ${V1}/${type}/${id}/files`]: EMPTY_V1,
+    [`DELETE ${V2}/${type}/${id}`]: ok({ id }),
+  });
+
+  it('are marked destructive, off by default, never confirmed and move no money', () => {
+    const destructive = pipedriveToolCatalog.filter(entry => entry.riskLevel === 'destructive');
+    expect(destructive.map(entry => entry.name)).toEqual([
+      'delete_deal',
+      'delete_person',
+      'delete_organization',
+      'delete_activity',
+      'merge_persons',
+      'merge_organizations',
+    ]);
+    for (const entry of destructive) {
+      expect(entry.enabledByDefault).toBe(false);
+      expect(entry.requiresConfirmation).toBe(false);
+      expect(entry.change?.movesMoney).toBe(false);
+    }
+  });
+
+  it('delete an open deal without history, after reading it, its activities, notes, e-mails and files', async () => {
+    const { gw, calls } = pipedrive({ [`GET ${V2}/deals/23`]: ok(DEAL), ...clean('deals', 23) });
+    const result = await call(gw, 'delete_deal', { dealId: 23 });
+    expect(result.isError).toBeUndefined();
+    expect(result.structuredContent).toEqual({ deleted: true, id: 23, restorableForDays: 30 });
+    expect(calls.map(c => `${c.method} ${c.path}`)).toEqual([
+      `GET ${V2}/deals/23`,
+      `GET ${V2}/activities`,
+      `GET ${V1}/notes`,
+      `GET ${V1}/deals/23/mailMessages`,
+      `GET ${V1}/deals/23/files`,
+      `DELETE ${V2}/deals/23`,
+    ]);
+    expect(calls[1]?.query.get('deal_id')).toBe('23');
+    expect(calls[2]?.query.get('deal_id')).toBe('23');
+  });
+
+  it('refuse a won or lost deal, or one with history, and delete nothing', async () => {
+    const cases: Array<Record<string, unknown>> = [
+      { [`GET ${V2}/deals/23`]: ok({ ...DEAL, status: 'won' }) },
+      { [`GET ${V2}/deals/23`]: ok({ ...DEAL, status: 'lost' }) },
+      { [`GET ${V2}/deals/23`]: ok({ ...DEAL, status: undefined }) },
+      { [`GET ${V2}/deals/23`]: ok({ ...DEAL, is_deleted: true }) },
+      { [`GET ${V2}/deals/23`]: ok(DEAL), [`GET ${V2}/activities`]: ok([{ id: 25 }], { next_cursor: null }) },
+      { [`GET ${V2}/deals/23`]: ok(DEAL), [`GET ${V1}/notes`]: ok([{ id: 26 }]) },
+      { [`GET ${V2}/deals/23`]: ok(DEAL), [`GET ${V1}/deals/23/mailMessages`]: ok([{ id: 1 }]) },
+      { [`GET ${V2}/deals/23`]: ok(DEAL), [`GET ${V1}/deals/23/files`]: ok([{ id: 1 }]) },
+      // A list that cannot be read: the check cannot be made, so nothing is deleted.
+      { [`GET ${V2}/deals/23`]: ok(DEAL), [`GET ${V1}/deals/23/files`]: new Response('{}', { status: 403 }) },
+    ];
+    for (const routes of cases) {
+      const { gw, calls } = pipedrive({ ...clean('deals', 23), ...routes });
+      expect((await call(gw, 'delete_deal', { dealId: 23 })).isError, JSON.stringify(Object.keys(routes))).toBe(true);
+      expect(calls.some(c => c.method === 'DELETE')).toBe(false);
+    }
+  });
+
+  it('delete a person without history, and refuse one with a deal', async () => {
+    const { gw, calls } = pipedrive({ [`GET ${V2}/persons/21`]: ok(PERSON), ...clean('persons', 21) });
+    expect((await call(gw, 'delete_person', { personId: 21 })).isError).toBeUndefined();
+    expect(calls[1]).toMatchObject({ method: 'GET', path: `${V1}/persons/21` });
+    expect(calls.find(c => c.path === `${V2}/deals`)?.query.get('person_id')).toBe('21');
+    expect(calls.at(-1)).toMatchObject({ method: 'DELETE', path: `${V2}/persons/21` });
+
+    const withDeal = pipedrive({ [`GET ${V2}/persons/21`]: ok(PERSON), ...clean('persons', 21), [`GET ${V2}/deals`]: ok([{ id: 23 }], { next_cursor: null }) });
+    expect((await call(withDeal.gw, 'delete_person', { personId: 21 })).isError).toBe(true);
+    expect(withDeal.calls.some(c => c.method === 'DELETE')).toBe(false);
+  });
+
+  it('refuse a person who is a participant on a deal, or has a lead, and delete nothing; a list that cannot be read deletes nothing', async () => {
+    const cases: Array<Record<string, unknown>> = [
+      { [`GET ${V1}/persons/21`]: ok({ id: 21, participant_open_deals_count: 1, participant_closed_deals_count: 0 }) },
+      { [`GET ${V1}/persons/21`]: ok({ id: 21, participant_open_deals_count: 0, participant_closed_deals_count: 2 }) },
+      // The participant counts not given: the check cannot be made, so nothing is deleted.
+      { [`GET ${V1}/persons/21`]: ok({ id: 21 }) },
+      { [`GET ${V1}/persons/21`]: ok({ id: 21, participant_open_deals_count: 0 }) },
+      { [`GET ${V1}/persons/21`]: ok({ id: 21, participant_closed_deals_count: 0 }) },
+      { [`GET ${V1}/persons/21`]: ok({ id: 99, participant_open_deals_count: 0, participant_closed_deals_count: 0 }) },
+      { [`GET ${V1}/persons/21/deals`]: ok([{ id: 23, status: 'won' }]) },
+      { [`GET ${V1}/leads`]: ok([{ id: 'adf21080-0e10-11eb-879b-05d71fb426ec' }]) },
+      { [`GET ${V1}/persons/21/deals`]: new Response('{}', { status: 500 }) },
+      { [`GET ${V1}/leads`]: new Response('{}', { status: 403 }) },
+    ];
+    for (const routes of cases) {
+      const { gw, calls } = pipedrive({ [`GET ${V2}/persons/21`]: ok(PERSON), ...clean('persons', 21), ...routes });
+      expect((await call(gw, 'delete_person', { personId: 21 })).isError, JSON.stringify(Object.keys(routes))).toBe(true);
+      expect(calls.some(c => c.method === 'DELETE')).toBe(false);
+    }
+    const { gw, calls } = pipedrive({ [`GET ${V2}/persons/21`]: ok(PERSON), ...clean('persons', 21) });
+    await call(gw, 'delete_person', { personId: 21 });
+    const deals = calls.find(c => c.path === `${V1}/persons/21/deals`);
+    expect(deals?.query.get('status')).toBe('all_not_deleted');
+    const leads = calls.find(c => c.path === `${V1}/leads`);
+    expect([leads?.query.get('person_id'), leads?.query.get('archived_status')]).toEqual(['21', 'all']);
+  });
+
+  it('refuse an organization with persons, a lead or an associated deal, and delete nothing', async () => {
+    const org = { id: 22, name: 'Eksempel ApS', is_deleted: false };
+    const cases: Array<Record<string, unknown>> = [
+      { [`GET ${V1}/organizations/22/persons`]: ok([{ id: 21 }]) },
+      { [`GET ${V1}/leads`]: ok([{ id: 'adf21080-0e10-11eb-879b-05d71fb426ec' }]) },
+      { [`GET ${V1}/organizations/22/deals`]: ok([{ id: 23 }]) },
+      { [`GET ${V1}/organizations/22/persons`]: new Response('{}', { status: 500 }) },
+    ];
+    for (const routes of cases) {
+      const { gw, calls } = pipedrive({ [`GET ${V2}/organizations/22`]: ok(org), ...clean('organizations', 22), ...routes });
+      expect((await call(gw, 'delete_organization', { orgId: 22 })).isError, JSON.stringify(Object.keys(routes))).toBe(true);
+      expect(calls.some(c => c.method === 'DELETE')).toBe(false);
+    }
+    const { gw, calls } = pipedrive({ [`GET ${V2}/organizations/22`]: ok(org), ...clean('organizations', 22) });
+    await call(gw, 'delete_organization', { orgId: 22 });
+    expect(calls.find(c => c.path === `${V1}/leads`)?.query.get('organization_id')).toBe('22');
+  });
+
+  it('delete an organization without history, and refuse one with an e-mail', async () => {
+    const org = { id: 22, name: 'Eksempel ApS', is_deleted: false };
+    const { gw, calls } = pipedrive({ [`GET ${V2}/organizations/22`]: ok(org), ...clean('organizations', 22) });
+    expect((await call(gw, 'delete_organization', { orgId: 22 })).isError).toBeUndefined();
+    expect(calls[1]?.query.get('org_id')).toBe('22');
+
+    const withMail = pipedrive({ [`GET ${V2}/organizations/22`]: ok(org), ...clean('organizations', 22), [`GET ${V1}/organizations/22/mailMessages`]: ok([{ id: 1 }]) });
+    expect((await call(withMail.gw, 'delete_organization', { orgId: 22 })).isError).toBe(true);
+    expect(withMail.calls.some(c => c.method === 'DELETE')).toBe(false);
+  });
+
+  it('delete an activity that is not done and has no attendees, and refuse anything else', async () => {
+    const activity = { id: 25, subject: 'Ring tilbage', done: false, attendees: [] };
+    const { gw, calls } = pipedrive({ [`GET ${V2}/activities/25`]: ok(activity), [`DELETE ${V2}/activities/25`]: ok({ id: 25 }) });
+    expect((await call(gw, 'delete_activity', { activityId: 25 })).isError).toBeUndefined();
+    expect(calls.map(c => `${c.method} ${c.path}`)).toEqual([`GET ${V2}/activities/25`, `DELETE ${V2}/activities/25`]);
+
+    for (const current of [
+      { ...activity, done: true },
+      { ...activity, attendees: [{ email_address: 'gaest@eksempel.test' }] },
+      { id: 25, done: false },
+      { id: 25, attendees: [] },
+      { ...activity, is_deleted: true },
+    ]) {
+      const refused = pipedrive({ [`GET ${V2}/activities/25`]: ok(current), [`DELETE ${V2}/activities/25`]: ok({ id: 25 }) });
+      expect((await call(refused.gw, 'delete_activity', { activityId: 25 })).isError, JSON.stringify(current)).toBe(true);
+      expect(refused.calls.some(c => c.method === 'DELETE')).toBe(false);
+    }
+  });
+
+  it('merge a duplicate person into the person kept, after reading both', async () => {
+    const { gw, calls } = pipedrive({
+      [`GET ${V2}/persons/21`]: ok(PERSON),
+      [`GET ${V2}/persons/27`]: ok({ ...PERSON, id: 27 }),
+      [`PUT ${V1}/persons/27/merge`]: ok({ id: 21 }),
+    });
+    const result = await call(gw, 'merge_persons', { keepId: 21, mergeId: 27 });
+    expect(result.isError).toBeUndefined();
+    expect(result.structuredContent).toMatchObject({ merged: true, keptId: 21, mergedId: 27, before: { id: 27, name: 'Testa Person' } });
+    expect((result.structuredContent as { before: Record<string, unknown> }).before).not.toHaveProperty('custom_fields');
+    expect(calls.at(-1)).toMatchObject({ method: 'PUT', path: `${V1}/persons/27/merge`, body: { merge_with_id: 21 } });
+  });
+
+  it('refuse to merge a record with itself or a deleted one, and send nothing', async () => {
+    const same = pipedrive({});
+    expect((await call(same.gw, 'merge_organizations', { keepId: 22, mergeId: 22 })).isError).toBe(true);
+    expect(same.calls).toEqual([]);
+    const deleted = pipedrive({
+      [`GET ${V2}/organizations/22`]: ok({ id: 22 }),
+      [`GET ${V2}/organizations/28`]: ok({ id: 28, is_deleted: true }),
+      [`PUT ${V1}/organizations/28/merge`]: ok({ id: 22 }),
+    });
+    expect((await call(deleted.gw, 'merge_organizations', { keepId: 22, mergeId: 28 })).isError).toBe(true);
+    expect(deleted.calls.some(c => c.method === 'PUT')).toBe(false);
+  });
+
+  it('give the host only ids to log', () => {
+    expect(resolvePipedriveChange('merge_persons', { keepId: 21, mergeId: 27 })).toEqual({
+      ok: true,
+      change: { tool: 'merge_persons', action: 'merge', record: 'person', movesMoney: false, requiresConfirmation: false, values: { keepId: 21, mergeId: 27 } },
+    });
+    expect(resolvePipedriveChange('delete_deal', { dealId: 23 })).toMatchObject({ ok: true, change: { action: 'delete', record: 'deal', values: { dealId: 23 } } });
+    expect(resolvePipedriveChange('merge_persons', { keepId: 21, mergeId: 21 }).ok).toBe(false);
   });
 });
 
@@ -684,7 +883,7 @@ describe('the change resolution', () => {
   it('refuses read tools and invalid input', () => {
     expect(resolvePipedriveChange('get_deal', { dealId: 23 }).ok).toBe(false);
     expect(resolvePipedriveChange('move_deal', { dealId: 23 }).ok).toBe(false);
-    expect(resolvePipedriveChange('delete_deal', { dealId: 23 }).ok).toBe(false);
+    expect(resolvePipedriveChange('delete_note', { noteId: 26 }).ok).toBe(false);
   });
 
   it('marks no tool as needing confirmation and no tool as broad', () => {

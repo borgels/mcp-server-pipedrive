@@ -206,10 +206,9 @@ describe('gateway export', () => {
   it('exposes tools without the prefix and with valid JSON Schemas', () => {
     for (const tool of pipedriveGatewayTools) {
       expect(tool.name.startsWith('pipedrive_')).toBe(false);
-      // Reads are on by default; writes are 'write' (none deletes) and off by default.
-      expect([tool.riskLevel, tool.enabledByDefault]).toEqual(
-        tool.riskLevel === 'read' ? ['read', true] : ['write', false],
-      );
+      // Reads are on by default; writes, deletes and merges are off by default.
+      expect(tool.enabledByDefault).toBe(tool.riskLevel === 'read');
+      expect(['read', 'write', 'destructive']).toContain(tool.riskLevel);
     }
     expect(pipedriveGatewayTools.filter(t => t.riskLevel === 'write').map(t => t.name)).toEqual([
       'create_deal',
@@ -223,6 +222,14 @@ describe('gateway export', () => {
       'update_activity',
       'add_note',
       'update_note',
+    ]);
+    expect(pipedriveGatewayTools.filter(t => t.riskLevel === 'destructive').map(t => t.name)).toEqual([
+      'delete_deal',
+      'delete_person',
+      'delete_organization',
+      'delete_activity',
+      'merge_persons',
+      'merge_organizations',
     ]);
     const ajv = new Ajv({ strict: true });
     for (const tool of pipedriveGatewayTools) {
