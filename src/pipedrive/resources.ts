@@ -148,6 +148,8 @@ const activity = z.object({
   priority: opt(z.number()),
   note: opt(text(100_000)),
   participants: opt(z.array(z.object({ person_id: opt(id), primary: opt(z.boolean()) })).max(1000)),
+  /** People invited to the activity (API v2); only whether there are any is used, never who. */
+  attendees: opt(z.array(z.unknown()).max(10_000)),
   add_time: opt(text(40)),
   update_time: opt(text(40)),
   is_deleted: opt(z.boolean()),
@@ -766,4 +768,121 @@ export async function updateNote(client: UpstreamClient, input: { noteId: number
   const previous = { content: typeof before.data.content === 'string' ? noteText(before.data.content) : null };
   if (!after.success) return { updated: true, id: input.noteId, before: previous, record: null, note: ANSWER_UNREADABLE };
   return { updated: true, id: input.noteId, before: previous, record: shapeNote(after.data.data) };
+}
+
+// ---------------------------------------------------------------------------
+// Deletes and merges. Each reads the record first and refuses one with history; a check that cannot be made deletes
+// nothing. Pipedrive marks a deleted deal, person, organization or activity as deleted and removes it for good after
+// 30 days (a user can restore it until then). A merge cannot be undone. Notes are never deleted here: a note on a
+// deal, person or organization is part of its history.
+
+/** Said when a delete went through but the answer could not be read. */
+export const DELETE_ANSWER_UNREADABLE =
+  'Pipedrive took the deletion, but its answer could not be read. Do not repeat it; read the record again later.';
+
+const deleteAnswer = z.object({ success: opt(z.boolean()), data: z.union([z.object({ id }), z.literal(true)]) });
+
+/** Whether a v2 list of `type` filtered by `query` has at least one record (one row is read). */
+async function hasAny(client: UpstreamClient, type: RecordType, query: Record<string, QueryValue>): Promise<boolean> {
+  const answer = parse(v2List(z.object({ id })), await client.get(recordPath(type), { ...query, limit: 1 }));
+  return (answer.data ?? []).length > 0;
+}
+
+const SINGULAR: Readonly<Record<RecordType, string>> = { deals: 'deal', persons: 'person', organizations: 'organization', activities: 'activity' };
+
+/** A v1 list answer: only whether it has entries is used. */
+const v1Any = z.object({ success: opt(z.boolean()), data: opt(z.array(z.unknown()).max(1000)) });
+
+/** The v2 list filter that names a record of each kind. */
+const FILTER: Readonly<Record<Exclude<RecordType, 'activities'>, string>> = { deals: 'deal_id', persons: 'person_id', organizations: 'org_id' };
+
+/**
+ * What a deal, person or organization has that is history, one row read of
+ * each: its deals (for a person or organization), activities, notes, mail
+ * messages and files. A list that cannot be read (an error, an answer not
+ * shaped as documented) throws, so nothing is deleted.
+ */
+async function historyOf(client: UpstreamClient, type: Exclude<RecordType, 'activities'>, recordId: number): Promise<string | undefined> {
+  const filter = { [FILTER[type]]: recordId };
+  if (type !== 'deals' && (await hasAny(client, 'deals', filter))) return 'deals';
+  if (await hasAny(client, 'activities', filter)) return 'activities';
+  const v1Has = async (path: string, query: Record<string, QueryValue> = {}) =>
+    (parse(v1Any, await client.get(path, { ...query, start: 0, limit: 1 })).data ?? []).length > 0;
+  if (await v1Has(`${V1}/notes`, filter)) return 'notes';
+  const own = `${V1}/${type}/${encodePathParam(String(recordId), 'id')}`;
+  if (await v1Has(`${own}/mailMessages`)) return 'e-mails';
+  if (await v1Has(`${own}/files`)) return 'files';
+  return undefined;
+}
+
+/**
+ * Delete a deal, person, organization or activity without history
+ * (DELETE /api/v2/{type}/{id}): Pipedrive marks it deleted and removes it for
+ * good after 30 days. Read first; refused, without sending anything:
+ *
+ * - a record that is already deleted;
+ * - a deal that is won or lost;
+ * - a deal, person or organization with any activity, note, e-mail or file,
+ *   and a person or organization with any deal;
+ * - an activity that is done (it records something that took place), or
+ *   whose attendees are not given as an empty list (an invitation may have
+ *   been sent).
+ *
+ * A check that cannot be made (a field missing, a list that cannot be read)
+ * deletes nothing.
+ */
+export async function deleteRecord(client: UpstreamClient, type: RecordType, recordId: number): Promise<Json> {
+  const current = await readRecord(client, type, recordId);
+  const what = SINGULAR[type];
+  if (current.is_deleted === true) throw new Error(`Refused: the ${what} is already deleted. Nothing was deleted.`);
+  if (type === 'deals') {
+    if (typeof current.status !== 'string') throw new UnexpectedAnswerError();
+    if (current.status !== 'open') throw new Error('Refused: the deal is won or lost, so it has history. Nothing was deleted.');
+  }
+  if (type === 'activities') {
+    if (typeof current.done !== 'boolean' || !Array.isArray(current.attendees)) throw new UnexpectedAnswerError();
+    if (current.done) throw new Error('Refused: the activity is done and records something that took place. Nothing was deleted.');
+    if (current.attendees.length > 0) {
+      throw new Error('Refused: the activity has attendees, who may have been sent an invitation. Nothing was deleted.');
+    }
+  } else {
+    const history = await historyOf(client, type, recordId);
+    if (history !== undefined) throw new Error(`Refused: the ${what} has ${history}, so it has history. Nothing was deleted.`);
+  }
+  const raw = await client.delete(recordPath(type, recordId));
+  const answer = deleteAnswer.safeParse(nestedFailuresAsStatus(raw));
+  if (!answer.success || (answer.data.data !== true && answer.data.data.id !== recordId)) {
+    return { deleted: true, id: recordId, note: DELETE_ANSWER_UNREADABLE };
+  }
+  return { deleted: true, id: recordId, restorableForDays: 30 };
+}
+
+/** Said when a merge went through but the answer could not be read. */
+export const MERGE_ANSWER_UNREADABLE =
+  'Pipedrive took the merge, but its answer could not be read. Do not repeat it; read the record kept again later.';
+
+/**
+ * Merge two persons or two organizations (PUT /api/v1/{type}/{mergeId}/merge
+ * with merge_with_id = keepId): the duplicate (mergeId) is merged into the
+ * record kept (keepId), whose values win where the two differ, and the
+ * duplicate is gone. Deals, activities and notes move to the record kept.
+ * Cannot be undone. Both records are read first; refused, without sending
+ * anything, when they are the same or either is deleted.
+ */
+export async function mergeRecords(
+  client: UpstreamClient,
+  type: 'persons' | 'organizations',
+  input: { keepId: number; mergeId: number },
+): Promise<Json> {
+  const what = SINGULAR[type];
+  if (input.keepId === input.mergeId) throw new Error(`Refused: give two different ${type}. Nothing was merged.`);
+  const keep = await readRecord(client, type, input.keepId);
+  const duplicate = await readRecord(client, type, input.mergeId);
+  if (keep.is_deleted === true || duplicate.is_deleted === true) {
+    throw new Error(`Refused: a deleted ${what} is not merged. Nothing was merged.`);
+  }
+  const raw = await client.put(`${V1}/${type}/${encodePathParam(String(input.mergeId), 'id')}/merge`, { merge_with_id: input.keepId });
+  const answer = v2One(z.object({ id })).safeParse(nestedFailuresAsStatus(raw));
+  if (!answer.success) return { merged: true, keptId: input.keepId, mergedId: input.mergeId, note: MERGE_ANSWER_UNREADABLE };
+  return { merged: true, keptId: answer.data.data.id, mergedId: input.mergeId };
 }

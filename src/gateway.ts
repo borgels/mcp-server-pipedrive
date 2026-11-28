@@ -50,11 +50,15 @@ import {
  * instance.
  *
  * What no policy can turn on: a request outside the client's fixed list of
- * writes (src/pipedrive/client.ts, ALLOWED_WRITES): a new or changed deal,
- * person, organization or activity (API v2), and a new or changed note (API
- * v1). There is no DELETE, merge or bulk change, and nothing sends e-mail or
- * invitations or touches users, permissions, pipelines, stages, fields,
- * filters, products, files or webhooks.
+ * writes (src/pipedrive/client.ts, ALLOWED_WRITES): a new, changed or
+ * deleted deal, person, organization or activity (API v2), a new or changed
+ * note, and the merge of two persons or two organizations (API v1). The
+ * delete and merge tools are riskLevel 'destructive' and read the records
+ * first: a won or lost deal, a deal, person or organization with deals,
+ * activities, notes, e-mails or files, and a done activity or one with
+ * attendees are never deleted. Notes are never deleted: they are history. There is no bulk change,
+ * and nothing sends e-mail or invitations or touches users, permissions,
+ * pipelines, stages, fields, filters, products, files or webhooks.
  */
 
 export type { AuditSink, InstancePolicy } from './pipedrive/policy.js';

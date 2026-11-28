@@ -91,7 +91,7 @@ export interface PipedriveClientOptions {
 
 export type QueryValue = string | number | boolean | null | undefined | readonly (string | number)[];
 
-type HttpMethod = 'GET' | 'POST' | 'PATCH' | 'PUT';
+type HttpMethod = 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE';
 
 /** The header that carries the API token; error text redaction follows it. */
 export const API_KEY_HEADER = 'x-api-token';
@@ -144,17 +144,21 @@ const ID = '[1-9][0-9]{0,15}';
 /**
  * The only writes the client sends: method and path (relative to the base
  * URL). Anything else is refused before it is sent, whatever a tool or a
- * policy says: no DELETE, no merge, no bulk or batch change, nothing on
- * users, permissions, pipelines, stages, fields, filters, products, mail,
- * files or webhooks. New and changed deals, persons, organizations and
- * activities go to API v2; notes exist only in API v1. The client has no
- * delete method at all.
+ * policy says: no bulk or batch change, nothing on users, permissions,
+ * pipelines, stages, fields, filters, products, mail, files or webhooks. New,
+ * changed and deleted deals, persons, organizations and activities go to API
+ * v2; notes exist only in API v1 (never deleted here: a note is history), and
+ * so does the merge of two persons or two organizations. A DELETE or merge is
+ * sent only by the delete and merge tools, after they have read the records
+ * and found no history.
  */
-export const ALLOWED_WRITES: ReadonlyArray<{ method: 'POST' | 'PATCH' | 'PUT'; path: RegExp }> = [
+export const ALLOWED_WRITES: ReadonlyArray<{ method: 'POST' | 'PATCH' | 'PUT' | 'DELETE'; path: RegExp }> = [
   { method: 'POST', path: /^\/api\/v2\/(deals|persons|organizations|activities)$/ },
   { method: 'PATCH', path: new RegExp(`^/api/v2/(deals|persons|organizations|activities)/${ID}$`) },
   { method: 'POST', path: /^\/api\/v1\/notes$/ },
   { method: 'PUT', path: new RegExp(`^/api/v1/notes/${ID}$`) },
+  { method: 'DELETE', path: new RegExp(`^/api/v2/(deals|persons|organizations|activities)/${ID}$`) },
+  { method: 'PUT', path: new RegExp(`^/api/v1/(persons|organizations)/${ID}/merge$`) },
 ];
 
 export const DEFAULT_MAX_RESPONSE_BYTES = 10 * 1024 * 1024;
@@ -212,6 +216,8 @@ export interface UpstreamClient {
   post<T>(path: string, body?: unknown): Promise<T>;
   patch<T>(path: string, body?: unknown): Promise<T>;
   put<T>(path: string, body?: unknown): Promise<T>;
+  /** A DELETE. Only the paths in ALLOWED_WRITES are sent. */
+  delete<T>(path: string): Promise<T>;
 }
 
 /** A view of the client that only reads: GET. */
@@ -224,6 +230,7 @@ export function readOnlyClient(client: UpstreamClient, toolName: string): Upstre
     post: refuse('POST'),
     patch: refuse('PATCH'),
     put: refuse('PUT'),
+    delete: refuse('DELETE'),
   };
 }
 
@@ -319,6 +326,10 @@ export class PipedriveClient implements UpstreamClient {
 
   async put<T>(path: string, body?: unknown): Promise<T> {
     return this.request<T>('PUT', this.buildUrl(path), body);
+  }
+
+  async delete<T>(path: string): Promise<T> {
+    return this.request<T>('DELETE', this.buildUrl(path));
   }
 
   /** A query value that is a list is sent as one comma-separated value, as Pipedrive takes lists (ids). */

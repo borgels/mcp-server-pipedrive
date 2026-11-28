@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.5.0
+
+- Delete tools, annotated destructive (`riskLevel: 'destructive'`), each
+  reading the record first and deleting only what has no history. Pipedrive
+  marks the record deleted and removes it for good after 30 days.
+  - `pipedrive_delete_deal`: refuses a deal that is won or lost (or whose
+    status is not given), or that has any activity, note, e-mail or file.
+  - `pipedrive_delete_person` and `pipedrive_delete_organization`: refuse one
+    with any deal, activity, note, e-mail or file.
+  - `pipedrive_delete_activity`: refuses an activity that is done, or whose
+    `attendees` are not given as an empty list.
+  - A list that cannot be read (an error, an answer not shaped as documented)
+    deletes nothing.
+- `pipedrive_merge_persons` and `pipedrive_merge_organizations` (v1
+  `PUT /{type}/{mergeId}/merge` with `merge_with_id = keepId`), annotated
+  destructive: both records are read first; the same record twice or a
+  deleted one is refused. A merge cannot be undone.
+- Notes are not deleted by any tool: a note on a deal, person or organization
+  is part of its history.
+- The client's fixed list of writes gets `DELETE /api/v2/{deals|persons|
+  organizations|activities}/{id}` and `PUT /api/v1/{persons|organizations}/
+  {id}/merge`; `UpstreamClient.delete` is new, and the read-only view refuses
+  it. Change actions `delete` and `merge`.
+
 ## 0.4.0
 
 - Gateway error results carry failure metadata: when the upstream API

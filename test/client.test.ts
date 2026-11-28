@@ -125,13 +125,11 @@ describe('PipedriveClient', () => {
     expect(() => pc({ baseUrl: 'https://evil.test', allowLoopback: true })).toThrow(/not a Pipedrive address/);
   });
 
-  it('sends only the writes on its fixed list, refused before the token is sent, and has no DELETE', async () => {
+  it('sends only the writes on its fixed list, refused before the token is sent, DELETE and merge only on their paths', async () => {
     const fetchImpl = makeFetch(() => jsonResponse({ success: true, data: { id: 1 } }, 200));
     const client = makeClient(fetchImpl);
     const refused: Array<[string, () => Promise<unknown>]> = [
       ['post a record id', () => client.post(`${OBJ}/deals/1`, {})],
-      ['merge persons', () => client.put('/api/v1/persons/1/merge', {})],
-      ['merge organizations', () => client.put('/api/v1/organizations/1/merge', {})],
       ['merge deals', () => client.put('/api/v1/deals/1/merge', {})],
       ['duplicate a deal', () => client.post(`${OBJ}/deals/1/duplicate`, {})],
       ['v1 deal', () => client.post('/api/v1/deals', {})],
@@ -155,10 +153,18 @@ describe('PipedriveClient', () => {
       ['put a note list', () => client.put('/api/v1/notes', {})],
       ['leading zero', () => client.patch(`${OBJ}/deals/012`, {})],
       ['not an id', () => client.patch(`${OBJ}/deals/x`, {})],
+      ['delete a note', () => client.delete('/api/v1/notes/1')],
+      ['delete a v1 deal', () => client.delete('/api/v1/deals/1')],
+      ['delete a pipeline', () => client.delete(`${OBJ}/pipelines/1`)],
+      ['delete a user', () => client.delete('/api/v1/users/1')],
+      ['delete many', () => client.delete(`${OBJ}/deals`)],
+      ['delete a file', () => client.delete('/api/v1/files/1')],
+      ['merge via v2', () => client.put(`${OBJ}/persons/1/merge`, {})],
+      ['merge with a leading zero', () => client.put('/api/v1/persons/01/merge', {})],
     ];
     for (const [what, call] of refused) {
       const error = (await call().catch((e: unknown) => e)) as Error;
-      expect(error.message, what).toMatch(/^Refused: (POST|PATCH|PUT) to that Pipedrive path/);
+      expect(error.message, what).toMatch(/^Refused: (POST|PATCH|PUT|DELETE) to that Pipedrive path/);
       expect(error.message).not.toContain(TOKEN);
     }
     // Nothing was sent, so the token never left in a header.
@@ -173,12 +179,18 @@ describe('PipedriveClient', () => {
       () => client.patch(`${OBJ}/activities/7`, {}),
       () => client.post('/api/v1/notes', {}),
       () => client.put('/api/v1/notes/7', {}),
+      () => client.delete(`${OBJ}/deals/7`),
+      () => client.delete(`${OBJ}/persons/7`),
+      () => client.delete(`${OBJ}/organizations/7`),
+      () => client.delete(`${OBJ}/activities/7`),
+      () => client.put('/api/v1/persons/7/merge', {}),
+      () => client.put('/api/v1/organizations/7/merge', {}),
     ]) {
       await expect(call()).resolves.toEqual({ success: true, data: { id: 1 } });
     }
-    expect(methodsOf(fetchImpl)).toEqual(['POST', 'POST', 'POST', 'POST', 'PATCH', 'PATCH', 'POST', 'PUT']);
-    expect('delete' in client).toBe(false);
-    expect(ALLOWED_WRITES.every(entry => entry.method !== ('DELETE' as string))).toBe(true);
+    expect(methodsOf(fetchImpl)).toEqual([
+      'POST', 'POST', 'POST', 'POST', 'PATCH', 'PATCH', 'POST', 'PUT', 'DELETE', 'DELETE', 'DELETE', 'DELETE', 'PUT', 'PUT',
+    ]);
   });
 
   it('gives a read-only tool a client that sends only GET', async () => {
@@ -190,7 +202,8 @@ describe('PipedriveClient', () => {
     expect(fetchImpl).not.toHaveBeenCalled();
     await expect(client.get(`${OBJ}/deals/1`)).resolves.toEqual({ success: true, data: [] });
     expect(methodsOf(fetchImpl)).toEqual(['GET']);
-    expect(Object.keys(client).sort()).toEqual(['get', 'patch', 'post', 'put']);
+    await expect(client.delete(`${OBJ}/deals/1`)).rejects.toThrow('Read-only tool pipedrive_get_deal attempted an upstream DELETE');
+    expect(Object.keys(client).sort()).toEqual(['delete', 'get', 'patch', 'post', 'put']);
   });
 
   it('refuses unsafe base URLs without echoing credentials', () => {

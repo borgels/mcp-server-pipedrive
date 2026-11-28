@@ -2,6 +2,8 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { createHmac, createHash } from 'node:crypto';
 import { z } from 'zod/v4';
 import {
+  DELETE_TOOL_ANNOTATIONS,
+  MERGE_TOOL_ANNOTATIONS,
   READ_TOOL_ANNOTATIONS,
   UNTRUSTED_CONTENT_NOTE,
   UNTRUSTED_RESULT_NOTE,
@@ -18,11 +20,13 @@ import {
   createRecord,
   CURSOR_PATTERN,
   DEAL_STATUSES,
+  deleteRecord,
   getRecord,
   listNotes,
   listPipelines,
   listRecords,
   listUsers,
+  mergeRecords,
   TARGET_KINDS,
   updateNote,
   updateRecord,
@@ -42,7 +46,11 @@ import {
 } from '../pipedrive/policy.js';
 import { INTERNAL_VALUE_PATTERN, isInternalValue, isIsoDate, isRecordId, TIME_OF_DAY_PATTERN } from '../pipedrive/values.js';
 
-type ToolAnnotations = typeof READ_TOOL_ANNOTATIONS | typeof WRITE_TOOL_ANNOTATIONS;
+type ToolAnnotations =
+  | typeof READ_TOOL_ANNOTATIONS
+  | typeof WRITE_TOOL_ANNOTATIONS
+  | typeof DELETE_TOOL_ANNOTATIONS
+  | typeof MERGE_TOOL_ANNOTATIONS;
 
 /**
  * One upstream request a tool may make: `read` or `write`, the HTTP method
@@ -52,7 +60,7 @@ type ToolAnnotations = typeof READ_TOOL_ANNOTATIONS | typeof WRITE_TOOL_ANNOTATI
  */
 export interface UpstreamOperation {
   access: 'read' | 'write';
-  method: 'GET' | 'POST' | 'PATCH' | 'PUT';
+  method: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE';
   path: string;
 }
 
@@ -62,7 +70,7 @@ export interface RedactingClient extends UpstreamClient {
 }
 
 /** What a write tool does. */
-export type PipedriveChangeAction = 'create' | 'update';
+export type PipedriveChangeAction = 'create' | 'update' | 'delete' | 'merge';
 
 /** The kind of record a write tool touches. */
 export type PipedriveChangeRecord = 'deal' | 'person' | 'organization' | 'activity' | 'note';
@@ -427,8 +435,8 @@ export const PIPEDRIVE_TOOLS: ToolDefinition[] = [
 
   // -------------------------------------------------------------------------
   // Writes. Each can be undone in Pipedrive: a new record can be deleted there by a user, and a change can be changed
-  // back (the update tools answer with the fields as they were). No tool deletes, merges, changes many records at once,
-  // sends e-mail, or changes users, permissions, pipelines, stages, fields or settings.
+  // back (the update tools answer with the fields as they were). No tool changes many records at once, sends e-mail,
+  // or changes users, permissions, pipelines, stages, fields or settings. The delete and merge tools come last.
 
   defineTool({
     name: 'pipedrive_create_deal',
@@ -643,6 +651,124 @@ export const PIPEDRIVE_TOOLS: ToolDefinition[] = [
     ],
     change: change('update', 'note', { noteId: 'id' }),
     handler: async (client, input) => updateNote(client, input),
+  }),
+
+  // -------------------------------------------------------------------------
+  // Deletes and merges. Each reads the record first and refuses one with history; marked destructive.
+
+  defineTool({
+    name: 'pipedrive_delete_deal',
+    title: 'Delete deal (Pipedrive)',
+    description: `Delete an open deal without history. Pipedrive marks it deleted and removes it for good after 30 days; until then a user can restore it in Pipedrive. Reads the deal, its activities, notes, e-mails and files first, and refuses a deal that is won or lost, has any of them, or is already deleted: that is history. ${WRITE_NOTE}`,
+    inputShape: { dealId: idSchema('The deal (from search_deals).') },
+    annotations: DELETE_TOOL_ANNOTATIONS,
+    returnsUpstreamContent: false,
+    summary: 'Deleted deal.',
+    upstream: [
+      { access: 'read', method: 'GET', path: `${V2}/deals/{dealId}` },
+      { access: 'read', method: 'GET', path: `${V2}/activities` },
+      { access: 'read', method: 'GET', path: `${V1}/notes` },
+      { access: 'read', method: 'GET', path: `${V1}/deals/{dealId}/mailMessages` },
+      { access: 'read', method: 'GET', path: `${V1}/deals/{dealId}/files` },
+      { access: 'write', method: 'DELETE', path: `${V2}/deals/{dealId}` },
+    ],
+    change: change('delete', 'deal', { dealId: 'id' }),
+    handler: async (client, input) => deleteRecord(client, 'deals', input.dealId),
+  }),
+  defineTool({
+    name: 'pipedrive_delete_person',
+    title: 'Delete person (Pipedrive)',
+    description: `Delete a person without history. Pipedrive marks the person deleted and removes it for good after 30 days; until then a user can restore it in Pipedrive. Reads the person, their deals, activities, notes, e-mails and files first, and refuses a person with any of them, or one already deleted: that is history. To clean up a duplicate, merge_persons keeps the history. ${WRITE_NOTE}`,
+    inputShape: { personId: idSchema('The person (from search_persons).') },
+    annotations: DELETE_TOOL_ANNOTATIONS,
+    returnsUpstreamContent: false,
+    summary: 'Deleted person.',
+    upstream: [
+      { access: 'read', method: 'GET', path: `${V2}/persons/{personId}` },
+      { access: 'read', method: 'GET', path: `${V2}/deals` },
+      { access: 'read', method: 'GET', path: `${V2}/activities` },
+      { access: 'read', method: 'GET', path: `${V1}/notes` },
+      { access: 'read', method: 'GET', path: `${V1}/persons/{personId}/mailMessages` },
+      { access: 'read', method: 'GET', path: `${V1}/persons/{personId}/files` },
+      { access: 'write', method: 'DELETE', path: `${V2}/persons/{personId}` },
+    ],
+    change: change('delete', 'person', { personId: 'id' }),
+    handler: async (client, input) => deleteRecord(client, 'persons', input.personId),
+  }),
+  defineTool({
+    name: 'pipedrive_delete_organization',
+    title: 'Delete organization (Pipedrive)',
+    description: `Delete an organization without history. Pipedrive marks it deleted and removes it for good after 30 days; until then a user can restore it in Pipedrive. Reads the organization, its deals, activities, notes, e-mails and files first, and refuses one with any of them, or one already deleted: that is history. To clean up a duplicate, merge_organizations keeps the history. ${WRITE_NOTE}`,
+    inputShape: { orgId: idSchema('The organization (from search_organizations).') },
+    annotations: DELETE_TOOL_ANNOTATIONS,
+    returnsUpstreamContent: false,
+    summary: 'Deleted organization.',
+    upstream: [
+      { access: 'read', method: 'GET', path: `${V2}/organizations/{orgId}` },
+      { access: 'read', method: 'GET', path: `${V2}/deals` },
+      { access: 'read', method: 'GET', path: `${V2}/activities` },
+      { access: 'read', method: 'GET', path: `${V1}/notes` },
+      { access: 'read', method: 'GET', path: `${V1}/organizations/{orgId}/mailMessages` },
+      { access: 'read', method: 'GET', path: `${V1}/organizations/{orgId}/files` },
+      { access: 'write', method: 'DELETE', path: `${V2}/organizations/{orgId}` },
+    ],
+    change: change('delete', 'organization', { orgId: 'id' }),
+    handler: async (client, input) => deleteRecord(client, 'organizations', input.orgId),
+  }),
+  defineTool({
+    name: 'pipedrive_delete_activity',
+    title: 'Delete activity (Pipedrive)',
+    description: `Delete an activity that is not done and has no attendees. Pipedrive marks it deleted and removes it for good after 30 days; until then a user can restore it in Pipedrive. Reads the activity first and refuses one that is done (it records something that took place), has attendees or does not say (an invitation may have been sent), or is already deleted. ${WRITE_NOTE}`,
+    inputShape: { activityId: idSchema('The activity (from list_activities).') },
+    annotations: DELETE_TOOL_ANNOTATIONS,
+    returnsUpstreamContent: false,
+    summary: 'Deleted activity.',
+    upstream: [
+      { access: 'read', method: 'GET', path: `${V2}/activities/{activityId}` },
+      { access: 'write', method: 'DELETE', path: `${V2}/activities/{activityId}` },
+    ],
+    change: change('delete', 'activity', { activityId: 'id' }),
+    handler: async (client, input) => deleteRecord(client, 'activities', input.activityId),
+  }),
+  defineTool({
+    name: 'pipedrive_merge_persons',
+    title: 'Merge two persons (Pipedrive)',
+    description: `Merge a duplicate person into the person kept: where the two differ, the kept person's values win, the duplicate's deals, activities and notes move to the kept person, and the duplicate is gone. This cannot be undone. Reads both persons first and refuses the same person twice or a deleted one. ${WRITE_NOTE}`,
+    inputShape: {
+      keepId: idSchema('The person to keep (from search_persons).'),
+      mergeId: idSchema('The duplicate, merged into the person kept and then gone.'),
+    },
+    annotations: MERGE_TOOL_ANNOTATIONS,
+    returnsUpstreamContent: false,
+    summary: 'Merged persons.',
+    upstream: [
+      { access: 'read', method: 'GET', path: `${V2}/persons/{keepId}` },
+      { access: 'read', method: 'GET', path: `${V2}/persons/{mergeId}` },
+      { access: 'write', method: 'PUT', path: `${V1}/persons/{mergeId}/merge` },
+    ],
+    change: change('merge', 'person', { keepId: 'id', mergeId: 'id' }),
+    check: input => (input.keepId === input.mergeId ? 'Give two different persons.' : undefined),
+    handler: async (client, input) => mergeRecords(client, 'persons', input),
+  }),
+  defineTool({
+    name: 'pipedrive_merge_organizations',
+    title: 'Merge two organizations (Pipedrive)',
+    description: `Merge a duplicate organization into the organization kept: where the two differ, the kept organization's values win, the duplicate's persons, deals, activities and notes move to the kept one, and the duplicate is gone. This cannot be undone. Reads both organizations first and refuses the same organization twice or a deleted one. ${WRITE_NOTE}`,
+    inputShape: {
+      keepId: idSchema('The organization to keep (from search_organizations).'),
+      mergeId: idSchema('The duplicate, merged into the organization kept and then gone.'),
+    },
+    annotations: MERGE_TOOL_ANNOTATIONS,
+    returnsUpstreamContent: false,
+    summary: 'Merged organizations.',
+    upstream: [
+      { access: 'read', method: 'GET', path: `${V2}/organizations/{keepId}` },
+      { access: 'read', method: 'GET', path: `${V2}/organizations/{mergeId}` },
+      { access: 'write', method: 'PUT', path: `${V1}/organizations/{mergeId}/merge` },
+    ],
+    change: change('merge', 'organization', { keepId: 'id', mergeId: 'id' }),
+    check: input => (input.keepId === input.mergeId ? 'Give two different organizations.' : undefined),
+    handler: async (client, input) => mergeRecords(client, 'organizations', input),
   }),
 ];
 
