@@ -686,6 +686,7 @@ export const PIPEDRIVE_TOOLS: ToolDefinition[] = [
     upstream: [
       { access: 'read', method: 'GET', path: `${V2}/persons/{personId}` },
       { access: 'read', method: 'GET', path: `${V2}/deals` },
+      { access: 'read', method: 'GET', path: `${V1}/persons/{personId}` },
       { access: 'read', method: 'GET', path: `${V1}/persons/{personId}/deals` },
       { access: 'read', method: 'GET', path: `${V1}/leads` },
       { access: 'read', method: 'GET', path: `${V2}/activities` },

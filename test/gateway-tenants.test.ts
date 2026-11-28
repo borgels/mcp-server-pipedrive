@@ -255,6 +255,10 @@ async function catalogFetch(input: string | URL | Request, init?: RequestInit): 
   }
   if (/\/(mailMessages|files|deals|persons)$/.test(path) && path.startsWith('/api/v1/')) return Response.json({ success: true, data: null });
   if (path === '/api/v1/leads') return Response.json({ success: true, data: [] });
+  const v1Person = /^\/api\/v1\/persons\/(\d+)$/.exec(path)?.[1];
+  if (v1Person && method === 'GET') {
+    return Response.json({ success: true, data: { id: Number(v1Person), participant_open_deals_count: 0, participant_closed_deals_count: 0 } });
+  }
   const deal = /^\/api\/v2\/deals\/(\d+)$/.exec(path)?.[1];
   if (deal && method === 'GET') return Response.json(record(deal, { status: 'open' }));
   const activity = /^\/api\/v2\/activities\/(\d+)$/.exec(path)?.[1];

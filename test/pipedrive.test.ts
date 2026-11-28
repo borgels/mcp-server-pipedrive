@@ -657,6 +657,7 @@ describe('deletes and merges', () => {
   const EMPTY_V1 = ok(null);
   /** Routes for a record without history: no deals, activities, notes, e-mails or files. */
   const clean = (type: string, id: number) => ({
+    [`GET ${V1}/${type}/${id}`]: ok({ id, participant_open_deals_count: 0, participant_closed_deals_count: 0 }),
     [`GET ${V2}/deals`]: EMPTY_V2,
     [`GET ${V1}/${type}/${id}/deals`]: EMPTY_V1,
     [`GET ${V1}/leads`]: EMPTY_V1,
@@ -725,8 +726,8 @@ describe('deletes and merges', () => {
   it('delete a person without history, and refuse one with a deal', async () => {
     const { gw, calls } = pipedrive({ [`GET ${V2}/persons/21`]: ok(PERSON), ...clean('persons', 21) });
     expect((await call(gw, 'delete_person', { personId: 21 })).isError).toBeUndefined();
-    expect(calls[1]).toMatchObject({ method: 'GET', path: `${V2}/deals` });
-    expect(calls[1]?.query.get('person_id')).toBe('21');
+    expect(calls[1]).toMatchObject({ method: 'GET', path: `${V1}/persons/21` });
+    expect(calls.find(c => c.path === `${V2}/deals`)?.query.get('person_id')).toBe('21');
     expect(calls.at(-1)).toMatchObject({ method: 'DELETE', path: `${V2}/persons/21` });
 
     const withDeal = pipedrive({ [`GET ${V2}/persons/21`]: ok(PERSON), ...clean('persons', 21), [`GET ${V2}/deals`]: ok([{ id: 23 }], { next_cursor: null }) });
@@ -736,6 +737,13 @@ describe('deletes and merges', () => {
 
   it('refuse a person who is a participant on a deal, or has a lead, and delete nothing; a list that cannot be read deletes nothing', async () => {
     const cases: Array<Record<string, unknown>> = [
+      { [`GET ${V1}/persons/21`]: ok({ id: 21, participant_open_deals_count: 1, participant_closed_deals_count: 0 }) },
+      { [`GET ${V1}/persons/21`]: ok({ id: 21, participant_open_deals_count: 0, participant_closed_deals_count: 2 }) },
+      // The participant counts not given: the check cannot be made, so nothing is deleted.
+      { [`GET ${V1}/persons/21`]: ok({ id: 21 }) },
+      { [`GET ${V1}/persons/21`]: ok({ id: 21, participant_open_deals_count: 0 }) },
+      { [`GET ${V1}/persons/21`]: ok({ id: 21, participant_closed_deals_count: 0 }) },
+      { [`GET ${V1}/persons/21`]: ok({ id: 99, participant_open_deals_count: 0, participant_closed_deals_count: 0 }) },
       { [`GET ${V1}/persons/21/deals`]: ok([{ id: 23, status: 'won' }]) },
       { [`GET ${V1}/leads`]: ok([{ id: 'adf21080-0e10-11eb-879b-05d71fb426ec' }]) },
       { [`GET ${V1}/persons/21/deals`]: new Response('{}', { status: 500 }) },

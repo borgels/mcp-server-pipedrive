@@ -477,6 +477,7 @@ export const FIXED_CORPUS: readonly string[] = [
   "cursor",
   "dealId",
   "deal_id",
+  "deals as a participant",
   "delete",
   "description",
   "destructive",

@@ -793,6 +793,12 @@ const SINGULAR: Readonly<Record<RecordType, string>> = { deals: 'deal', persons:
 /** A v1 list answer: only whether it has entries is used. */
 const v1Any = z.object({ success: opt(z.boolean()), data: opt(z.array(z.unknown()).max(1000)) });
 
+/** The deal counts of a person in API v1 (GET /api/v1/persons/{id}); only the participant counts are used. */
+const personCounts = z.object({
+  success: opt(z.boolean()),
+  data: z.object({ id, participant_open_deals_count: opt(z.number().int().min(0)), participant_closed_deals_count: opt(z.number().int().min(0)) }),
+});
+
 /** The v2 list filter that names a record of each kind. */
 const FILTER: Readonly<Record<Exclude<RecordType, 'activities'>, string>> = { deals: 'deal_id', persons: 'person_id', organizations: 'org_id' };
 
@@ -801,11 +807,14 @@ const FILTER: Readonly<Record<Exclude<RecordType, 'activities'>, string>> = { de
  * each list. A list that cannot be read (an error, an answer not shaped as
  * documented) throws, so nothing is deleted.
  *
- * - Deals: for a person, both `GET /api/v2/deals?person_id=` (the deal's
- *   person) and `GET /api/v1/persons/{id}/deals?status=all_not_deleted`, which
- *   Pipedrive documents as "Lists deals associated with a person" (API v1
- *   reference, Persons), so a deal where the person is a participant counts
- *   too. For an organization, `GET /api/v2/deals?org_id=` and
+ * - Deals: for a person, `GET /api/v2/deals?person_id=` (the deal's person),
+ *   `GET /api/v1/persons/{id}/deals?status=all_not_deleted` ("Lists deals
+ *   associated with a person", API v1 reference, Persons) and, for the deals
+ *   where the person is a participant, the person's own
+ *   `participant_open_deals_count` and `participant_closed_deals_count` from
+ *   `GET /api/v1/persons/{id}` (API v1 reference, Persons, "Get details of a
+ *   person"): both must be given and 0, or nothing is deleted. For an
+ *   organization, `GET /api/v2/deals?org_id=` and
  *   `GET /api/v1/organizations/{id}/deals?status=all_not_deleted` ("Lists
  *   deals associated with an organization").
  * - Leads: `GET /api/v1/leads?person_id=` or `?organization_id=` with
@@ -820,6 +829,14 @@ async function historyOf(client: UpstreamClient, type: Exclude<RecordType, 'acti
   const v1Has = async (path: string, query: Record<string, QueryValue> = {}) =>
     (parse(v1Any, await client.get(path, { ...query, start: 0, limit: 1 })).data ?? []).length > 0;
   const own = `${V1}/${type}/${encodePathParam(String(recordId), 'id')}`;
+  if (type === 'persons') {
+    const counts = parse(personCounts, await client.get(own));
+    if (counts.data.id !== recordId) throw new UnexpectedAnswerError();
+    const open = counts.data.participant_open_deals_count;
+    const closed = counts.data.participant_closed_deals_count;
+    if (typeof open !== 'number' || typeof closed !== 'number') throw new UnexpectedAnswerError();
+    if (open > 0 || closed > 0) return 'deals as a participant';
+  }
   if (type !== 'deals') {
     if (await hasAny(client, 'deals', filter)) return 'deals';
     if (await v1Has(`${own}/deals`, { status: 'all_not_deleted' })) return 'deals';

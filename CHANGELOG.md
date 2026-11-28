@@ -8,8 +8,10 @@
   - `pipedrive_delete_deal`: refuses a deal that is won or lost (or whose
     status is not given), or that has any activity, note, e-mail or file.
   - `pipedrive_delete_person` and `pipedrive_delete_organization`: refuse one
-    with any deal (also one where the person is a participant, read with
-    `GET /api/v1/persons/{id}/deals`), lead (`archived_status=all`),
+    with any deal (for a person also `GET /api/v1/persons/{id}/deals`, and
+    a person's `participant_open_deals_count` and
+    `participant_closed_deals_count` from `GET /api/v1/persons/{id}` must
+    both be given and 0), lead (`archived_status=all`),
     activity, note, e-mail or file, and an organization with persons.
   - `pipedrive_delete_activity`: refuses an activity that is done, or whose
     `attendees` are not given as an empty list.

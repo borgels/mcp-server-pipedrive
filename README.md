@@ -38,7 +38,7 @@ A [Model Context Protocol](https://modelcontextprotocol.io) server for [Pipedriv
 | `pipedrive_add_note` *(write)* | Add a note to a deal, person or organization. |
 | `pipedrive_update_note` *(write)* | Replace a note's text; the answer holds the old text. |
 | `pipedrive_delete_deal` *(destructive)* | Delete an open deal (Pipedrive keeps it 30 days). Reads the deal, its activities, notes, e-mails and files first; refuses a won or lost deal, or one with any of them. |
-| `pipedrive_delete_person` / `pipedrive_delete_organization` *(destructive)* | Delete a person or organization (kept 30 days). Reads its deals (also as a participant), leads, activities, notes, e-mails and files, and an organization's persons, first; refuses one with any of them. A list that cannot be read deletes nothing. |
+| `pipedrive_delete_person` / `pipedrive_delete_organization` *(destructive)* | Delete a person or organization (kept 30 days). Reads its deals (for a person also its participant deal counts, which must be given and 0), leads, activities, notes, e-mails and files, and an organization's persons, first; refuses one with any of them. A list that cannot be read deletes nothing. |
 | `pipedrive_delete_activity` *(destructive)* | Delete an activity (kept 30 days). Refuses one that is done, or whose `attendees` are not an empty list. |
 | `pipedrive_merge_persons` / `pipedrive_merge_organizations` *(destructive)* | Merge a duplicate (`mergeId`) into the record kept (`keepId`, sent as `merge_with_id`); its deals, activities and notes move along. Reads both first; refuses the same record twice or a deleted one. Cannot be undone, and the duplicate's id is gone; the answer holds the duplicate's values (`before`). |
 
