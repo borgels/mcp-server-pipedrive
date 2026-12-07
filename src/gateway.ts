@@ -9,7 +9,7 @@ import {
   type InstancePolicy,
 } from './pipedrive/policy.js';
 import { ConfigError } from './config-env.js';
-import { failureFrom, failureMetadata, formatUnknownError, redactDeep, SecretRedactor, type FailureMetadata } from './errors.js';
+import { failureFrom, failureMetadata, formatUnknownError, redactDeep, SecretRedactor, type FailureMetadata, type Redactor } from './errors.js';
 import { fixedOutputs, withheldResult } from './fallbacks.js';
 import { admitsKey, keyRefusedText, leaksSecret, sealedError } from './key-admission.js';
 import {
@@ -264,7 +264,7 @@ export type PipedriveChangeResolution =
 export function resolvePipedriveChange(
   toolName: string,
   input: GatewayJsonObject = {},
-  options: { pseudonymKey?: string | Uint8Array; redactor?: SecretRedactor } = {},
+  options: { pseudonymKey?: string | Uint8Array; redactor?: Redactor } = {},
 ): PipedriveChangeResolution {
   const name = typeof toolName === 'string' ? toolName.trim() : '';
   const tool = name ? findTool(`${TOOL_PREFIX}${stripPrefix(name)}`) : undefined;
@@ -282,7 +282,8 @@ export function resolvePipedriveChange(
     );
     if (value === undefined) continue;
     // A secret put in a field by mistake never reaches the host's log: with an instance's redactor, a value that
-    // holds a piece of its token is left out.
+    // holds one of its secrets whole is left out. A value that only shares some characters with a secret is ordinary
+    // data and is logged as it came.
     if (options.redactor && leaksSecret(String(value), options.redactor)) continue;
     values[field.name] = value;
   }
@@ -388,13 +389,15 @@ export function createPipedriveGateway(options: PipedriveGatewayOptions) {
     const admittedSecrets = credential.kind === 'token' ? [credential.apiToken] : credential.secrets;
     firstSecret = admittedSecrets[0];
     for (const secret of admittedSecrets) guard.addSecret(secret);
+    // Our own fixed texts, the tool list and a construction error are checked by piece (forRecords): none of them
+    // holds text from a caller or from the system.
     // The fixed outputs of the sink check (src/fallbacks.ts) must hold no piece of a key.
-    if (leaksSecret(fixedOutputs(), guard)) {
+    if (leaksSecret(fixedOutputs(), guard.forRecords)) {
       throw new ConfigError(refusal());
     }
     const gateway = buildGateway(options, credential);
     // The tool list leaves the gateway as it is: a key that shares a piece with it is refused.
-    if (leaksSecret(gateway.tools, guard)) {
+    if (leaksSecret(gateway.tools, guard.forRecords)) {
       throw new ConfigError(refusal());
     }
     return gateway;
@@ -402,12 +405,12 @@ export function createPipedriveGateway(options: PipedriveGatewayOptions) {
     const raw = error instanceof Error ? error.message : String(error);
     // Redacted, then checked whole as the very last step: a message that still holds a piece of a key becomes the
     // fixed refusal.
-    let message = guard.redact(raw);
-    if (leaksSecret(message, guard)) message = refusal();
+    let message = guard.forRecords.redact(raw);
+    if (leaksSecret(message, guard.forRecords)) message = refusal();
     // A fresh error in final form (src/key-admission.ts, sealedError): no cause, a stack without frames, and name,
     // message and stack masked against every key. Then the sink check on the finished object.
     const final = sealedError(error instanceof ConfigError ? new ConfigError(message) : new Error(message), ...secrets);
-    if (leaksSecret(final, guard)) {
+    if (leaksSecret(final, guard.forRecords)) {
       throw sealedError(new ConfigError(refusal()), ...secrets);
     }
     throw final;
@@ -471,8 +474,8 @@ function buildGateway(options: PipedriveGatewayOptions, credential: Admitted) {
 
   return {
     /**
-     * resolvePipedriveChange bound to this instance: a value that holds a piece of
-     * this instance's token is left out of the values.
+     * resolvePipedriveChange bound to this instance: a value that holds one of
+     * this instance's secrets whole is left out of the values.
      */
     resolveChange(toolName: string, input: GatewayJsonObject = {}, resolveOptions: { pseudonymKey?: string | Uint8Array } = {}) {
       return resolvePipedriveChange(toolName, input, { ...resolveOptions, redactor });
@@ -483,10 +486,13 @@ function buildGateway(options: PipedriveGatewayOptions, credential: Admitted) {
       // The whole result, text and data (keys included, numbers by their string form), with this instance's secrets
       // redacted: upstream data can echo the key, and so can an error. Redacted first, as data and depth-limited, and
       // only then copied as JSON, so no key is serialised and no deep value can exhaust the stack.
+      // Only a whole secret (as it is, URL-encoded or JSON-escaped) is matched here, never a piece of one: the
+      // system's data is passed on as it came, and a text that only shares some characters with the key is ordinary
+      // data. Pieces are redacted in audit records only (SecretRedactor.forRecords).
       return underPolicy(() =>
         runCall(toolName, input, context).then(
           // A second pass covers what the first one inserted (the depth placeholder). Then the sink check, as the very
-          // last step: a result that holds a piece of the key anywhere, outer fields included, is withheld whole.
+          // last step: a result that still holds the whole key anywhere, outer fields included, is withheld whole.
           result => {
             // The data also goes into the text, built from this final, redacted copy, so the sink check covers it.
             const final = withDataInText(

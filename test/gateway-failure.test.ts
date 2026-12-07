@@ -111,15 +111,20 @@ describe('gateway error results', () => {
     expect(JSON.stringify(result)).not.toContain('jane@example.com');
   });
 
-  it('drop a request id that holds a piece of the key', async () => {
-    // The token's own hex-looking piece as the id: redaction changes it, and the changed value is no id.
-    const result = await gatewayAnswering(500, { 'x-correlation-id': 'deadbeef00112233' }, {}, 'deadbeef00112233-tenant-kEy-Q7Q7Q7Q7Q7Q7-ZZtop').callTool(
-      'get_deal',
-      { dealId: 1 },
-    );
+  it('drop a request id that holds the key', async () => {
+    // The token itself, in the form of an id: redaction changes it, and the changed value is no id.
+    const key = 'deadbeef00112233aabbccdd';
+    const result = await gatewayAnswering(500, { 'x-correlation-id': key }, {}, key).callTool('get_deal', { dealId: 1 });
     expect(result.isError).toBe(true);
     expect(result.failure).toEqual({ httpStatus: 500 });
-    expect(JSON.stringify(result)).not.toContain('deadbeef0011');
+    expect(JSON.stringify(result)).not.toContain(key);
+  });
+
+  it('keep a request id that only shares a piece with the key', async () => {
+    const key = 'deadbeef00112233aabbccdd';
+    const result = await gatewayAnswering(500, { 'x-correlation-id': 'deadbeef00112233' }, {}, key).callTool('get_deal', { dealId: 1 });
+    expect(result.isError).toBe(true);
+    expect(result.failure).toEqual({ httpStatus: 500, requestId: 'deadbeef00112233' });
   });
 
   it('have no metadata when the cause is not the upstream API', async () => {
