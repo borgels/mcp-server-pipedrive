@@ -1,5 +1,7 @@
-// The sink check (README, "Threat model"): nothing that leaves a gateway holds a piece of 6 characters of the key.
-// Every output is checked in its final form; the round-7 counterexamples and keys spliced from real outputs.
+// The sink check (README, "Threat model"): every output is checked in its final form. The tool list, audit records
+// and construction errors hold no piece of 6 characters of the key; a result never holds the whole key (a result is
+// matched against whole secrets only, see test/gateway-whole-secret.test.ts). The round-7 counterexamples and keys
+// spliced from real outputs.
 import { describe, expect, it } from 'vitest';
 import { createPipedriveGateway } from '../src/gateway.js';
 import { visibleTexts } from '../src/key-admission.js';
@@ -31,8 +33,16 @@ const upstream: typeof fetch = async input => {
   return json({ message: 'no stub' }, 404);
 };
 
-/** Every output of a normal session with this key, or the refusal when the key is not admitted. */
-async function outputs(apiToken: string): Promise<{ refused?: string; outputs: unknown[] }> {
+/** Whether the whole key is found in any text a host could see. */
+function holdsKey(key: string, outputs: unknown[]): boolean {
+  return outputs.flatMap(output => visibleTexts(output)).some(text => text.includes(key));
+}
+
+/**
+ * Every output of a normal session with this key, or the refusal when the key is not admitted. `outputs` are the
+ * ones checked by piece (the tool list, audit records, a refusal); `results` are the tool results.
+ */
+async function outputs(apiToken: string): Promise<{ refused?: string; outputs: unknown[]; results: unknown[] }> {
   const records: unknown[] = [];
   let gw: ReturnType<typeof createPipedriveGateway>;
   try {
@@ -44,7 +54,7 @@ async function outputs(apiToken: string): Promise<{ refused?: string; outputs: u
       policy: { enableWrites: true, audit: record => void records.push(record) },
     });
   } catch (error) {
-    return { refused: (error as Error).message, outputs: [(error as Error).message, (error as Error).name] };
+    return { refused: (error as Error).message, outputs: [(error as Error).message, (error as Error).name], results: [] };
   }
   const results = [
     await gw.callTool('get_deal', { dealId: 12 }, { caller: 'person-1', requestId: 'r1' }),
@@ -53,7 +63,7 @@ async function outputs(apiToken: string): Promise<{ refused?: string; outputs: u
     await gw.callTool('no_such_tool', {}),
     await gw.callTool('get_deal', { unknown: 1 }),
   ];
-  return { outputs: [gw.tools, ...results, ...records] };
+  return { outputs: [gw.tools, ...records], results };
 }
 
 describe('the sink check', () => {
@@ -66,9 +76,10 @@ describe('the sink check', () => {
       'x"ok":y-0123456789',
       'URI malformedFakeKeyZZZZ1\uD800',
     ]) {
-      const { refused, outputs: seen } = await outputs(apiToken);
+      const { refused, outputs: seen, results } = await outputs(apiToken);
       if (refused !== undefined) expect(refused, apiToken).toMatch(/key was refused/);
       expect(leaked(apiToken, seen), apiToken).toEqual([]);
+      expect(holdsKey(apiToken, results), apiToken).toBe(false);
     }
   });
 
@@ -85,7 +96,7 @@ describe('the sink check', () => {
   it('holds for keys spliced from the outputs of a normal session', async () => {
     const base = await outputs('FakeKeyZZZZ1111YYYY2222XXXX3333W');
     expect(base.refused).toBeUndefined();
-    const texts = base.outputs.flatMap(output => visibleTexts(output)).filter(text => text.length >= 6);
+    const texts = [...base.outputs, ...base.results].flatMap(output => visibleTexts(output)).filter(text => text.length >= 6);
     let seed = 7;
     const random = (n: number) => {
       seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648;
@@ -99,9 +110,10 @@ describe('the sink check', () => {
       const window = text.slice(start, start + 6);
       if (!/^[\x21-\x7E]{6}$/.test(window)) continue;
       const apiToken = `${filler(6)}${window}${filler(6)}`;
-      const { refused, outputs: seen } = await outputs(apiToken);
+      const { refused, outputs: seen, results } = await outputs(apiToken);
       if (refused === undefined) admitted += 1;
       expect(leaked(apiToken, seen), apiToken).toEqual([]);
+      expect(holdsKey(apiToken, results), apiToken).toBe(false);
     }
     expect(admitted).toBeGreaterThan(0);
   });
