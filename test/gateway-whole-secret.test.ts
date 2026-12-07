@@ -13,17 +13,17 @@ import { TOKEN_URL } from '../src/pipedrive/client.js';
 import { connect, texts } from './helpers.js';
 
 /** Vendor-like secrets that our own texts share nothing with. The third has a quote, a backslash and a slash. */
-const KEY = 'Zq7pX2vK9mWb4TnR8yLc3HdJ6fGs1QeU';
-const OTHER_KEY = 'Hd3Lc8yRn4TbWm9Kv2Xp7qZUeQ1sGf6J';
+const KEY = 'Zq7pX2vK9mWb4TnR8yLc3HdJ6fGs1QeU'; // gitleaks:allow
+const OTHER_KEY = 'Hd3Lc8yRn4TbWm9Kv2Xp7qZUeQ1sGf6J'; // gitleaks:allow
 const ODD_KEY = 'Zq7"pX2\\vK9/mWb4+TnR8=yLc3';
 const CLIENT_ID = 'app-client-id-1';
-const CLIENT_SECRET = 'Mv8cT3nQw6Lz1RbK5xYh9JdF2gPs7EaU';
-const OTHER_CLIENT_SECRET = 'Tb6nW2qLx9Rc4ZvK8mYd3HsJ7gFp1EaU';
+const CLIENT_SECRET = 'Mv8cT3nQw6Lz1RbK5xYh9JdF2gPs7EaU'; // gitleaks:allow
+const OTHER_CLIENT_SECRET = 'Tb6nW2qLx9Rc4ZvK8mYd3HsJ7gFp1EaU'; // gitleaks:allow
 /** Pipedrive's refresh tokens are `<company id>:<user id>:<secret>`; the ids are not secret. */
-const REFRESH_SECRET = 'Qx5vR8nLw3Kz7TbM2cYh6JdF9gPs4EaU';
+const REFRESH_SECRET = 'Qx5vR8nLw3Kz7TbM2cYh6JdF9gPs4EaU'; // gitleaks:allow
 const REFRESH = `7001:7002:${REFRESH_SECRET}`;
-const PSEUDONYM_KEY = 'Pk4mR9vXw2Lq7ZtN3bHc8YsJ5gFd1KeA';
-const OTHER_PSEUDONYM_KEY = 'Wn5bT8cQx3Mv9RyL2kHd7JsF4gZp6EaU';
+const PSEUDONYM_KEY = 'Pk4mR9vXw2Lq7ZtN3bHc8YsJ5gFd1KeA'; // gitleaks:allow
+const OTHER_PSEUDONYM_KEY = 'Wn5bT8cQx3Mv9RyL2kHd7JsF4gZp6EaU'; // gitleaks:allow
 const DOMAIN = 'https://demofirma.pipedrive.com';
 const MARKER = '‹redacted›';
 const PERSON = 41;
