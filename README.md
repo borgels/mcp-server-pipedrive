@@ -199,18 +199,23 @@ not held to these guarantees.
 
 **Not guaranteed (residual risk):** a vendor that deliberately echoes the
 customer's own key back in data. Results are redacted on a best-effort
-basis: the exact key, its URL- and JSON-encoded forms and any piece of it of
-6 characters or more, in strings, object keys and the string form of
-numbers and booleans, are replaced by `"‹redacted›"` before anything is
-serialised. A key that comes back otherwise transformed (split into pieces
-shorter than 6 characters, reversed, re-encoded, hashed) is not recognised.
-Such data reaches only the tenant whose key it is, which already holds the
-key. **What leaves a gateway holds no piece of the key.** This is checked at
+basis: the exact key and its URL- and JSON-encoded forms, in strings, object
+keys and the string form of numbers and booleans, are replaced by
+`"‹redacted›"` before anything is serialised. Only the whole key is matched
+in a result or an error text: the system's data is passed on as it came, and
+a text that only shares some characters with the key is ordinary data. A key
+that comes back otherwise transformed (cut short, split into pieces,
+reversed, re-encoded, hashed) is not recognised. Such data reaches only the
+tenant whose key it is, which already holds the key. **What leaves a gateway does not hold the key.** This is checked at
 the sink, not inferred from our texts: every output is checked in its final
-form, and one that holds a piece of 6 characters of the key (or of one of
-its encoded forms) is replaced by a fixed fallback. The outputs are the tool
-list, every tool result as a whole (outer fields such as `isError`
-included), audit records and stderr lines, and construction errors. A result becomes a fixed
+form, and one that fails the check is replaced by a fixed fallback. A tool
+result as a whole (outer fields such as `isError` included) must not hold
+the whole key in any of its forms; the tool list, audit records, stderr
+lines and construction errors must not hold a piece of 6 characters of the
+key (or of one of its encoded forms). Pieces are looked for only there,
+never in what goes back to the caller (`SecretRedactor.forRecords`), and a
+value derived from a secret and something public (base64 of `id:secret`,
+say) is added with `addDerived`, so it is only ever matched whole. The Basic credentials (base64 of the client id and secret) are added this way. A result becomes a fixed
 "withheld" error, an audit record or line becomes a fixed one, and a
 construction error becomes the fixed refusal. Every error a gateway throws is a fresh error in final form: no `cause`, a `stack` of only `name: message` (no frames, paths or function names), and name, message and stack masked against the secret. The fallbacks are a small,
 closed set (`src/fallbacks.ts`), and a key that shares a piece with any of
@@ -223,7 +228,7 @@ refuses a key that shares a piece of 6 characters with a string literal in
 `src/` (`src/fixed-corpus.generated.ts`, kept up to date by a test). The
 refusal is a fixed text that never repeats the key. The standalone MCP server applies the same redaction to errors
 and audit records on a best-effort basis; its successful results are redacted
-the same way and withheld whole when a piece of the key remains.
+the same way and withheld whole when the whole key remains.
 
 ## Security model
 

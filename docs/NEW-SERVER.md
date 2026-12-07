@@ -39,14 +39,14 @@ Check that `mcp-server-<name>` is free on npm (`npm view mcp-server-<name>` shou
 The `./gateway` export is built for hosts that run several tenants in one process. Keep these properties when adapting it:
 
 - `create<Name>Gateway` requires every tenant-specific credential (the API key, and the base URL when it differs per tenant) as an option and throws when one is missing. The client reads omitted credentials from `credentialEnv`; the gateway passes `{}`, so it never falls back to the environment. A value with a fixed vendor default (for pipedrive a single API host) can keep the default.
-- The gateway admits a key only through `admitsKey` (`src/key-admission.ts`): printable ASCII, at least 16 characters, and (a cheap first filter) no piece of 6 characters shared with a string literal in `src/`; run `node scripts/fixed-corpus.mjs` after changing a text. The guarantee comes from the sink check: every output (tool list, whole results, audit records and lines, construction errors) passes `leaksSecret` in its final form and is replaced by a fixed fallback from `src/fallbacks.ts` when it holds a piece of the key. A new kind of output needs the same check, and a new fallback goes into `fixedOutputs()`.
+- The gateway admits a key only through `admitsKey` (`src/key-admission.ts`): printable ASCII, at least 16 characters, and (a cheap first filter) no piece of 6 characters shared with a string literal in `src/`; run `node scripts/fixed-corpus.mjs` after changing a text. The guarantee comes from the sink check: every output (tool list, whole results, audit records and lines, construction errors) passes `leaksSecret` in its final form and is replaced by a fixed fallback from `src/fallbacks.ts` when it fails: a result when it holds the whole key, the others when they hold a piece of it. A new kind of output needs the same check, and a new fallback goes into `fixedOutputs()`.
 - Redaction is per instance: pass the client's `redactor` to everything that formats errors or writes audit records for that instance, and do not add module-level secret registries. The gateway redacts every result it returns, text and data, object keys included.
 - No upstream text in an error. `PipedriveHttpError` carries the status, our own hint and a parsed Retry-After; the body is discarded unread, the vendor's code and message are not kept, a redirect's `Location` is not quoted, and a network error names only a system error code. Audit records get the HTTP status, never a vendor code. Keep it that way when you map the vendor's errors: choose our own text by status, or by a code from a fixed list you write down.
 - A failure kept inside a result that is otherwise returned (one part of a combined read, as `get_item` with `includeHistory`) goes in as `nestedFailureText(error)`: the HTTP status or a fixed text. A failure the API reports inside a successful body (`metadata.error`, `failures[].error`) goes through `nestedFailuresAsStatus`: map the vendor's documented fields.
 - An error thrown while reading a successful body is replaced by a fixed text (`readResponseBody`); only timeouts and dropped connections go on, and they are reported as transport errors.
 - Redact structured values before they are serialised (`redactDeep`, keys included, numbers and booleans by their string form, replaced by the string `"‹redacted›"` so the JSON stays valid); build any JSON text from the redacted data, after redaction. A serialised key is escaped and no longer matches.
-- The redactor removes the key, its URL- and JSON-encoded forms, and any piece of it of `FRAGMENT_LENGTH` (6) characters or more. Never cut a value short before it is redacted, and never echo a configuration value in an error (not even shortened): name the variable only.
-- `test/gateway-results.test.ts` proves this through every channel with one key that has a quote and a backslash. Keep it, and add a channel when you add one.
+- The redactor removes the key and its URL- and JSON-encoded forms, whole. That is all that is matched in what goes back to the caller (results, their data, error texts): the system's data is passed on as it came, and nothing in it is changed or withheld because it shares some characters with the key. Pieces of `FRAGMENT_LENGTH` (6) characters or more are redacted only in audit records, log lines and construction errors, through the redactor's `forRecords`; never use `forRecords` for anything a caller gets back. A value derived from a secret and something that is not secret (base64 of `id:secret` for a Basic header, say) is added with `addDerived`, never `addSecret`: it is matched whole only, in records too. Never cut a value short before it is redacted, and never echo a configuration value in an error (not even shortened): name the variable only.
+- `test/gateway-results.test.ts` proves this through every channel with one key that has a quote and a backslash. Keep it, and add a channel when you add one. `test/gateway-whole-secret.test.ts` proves that data that shares a piece with the key is passed on unchanged and that the whole key is still removed; keep it too, with one case per secret the server has.
 - New tools appear in `<name>ToolCatalog` automatically; declare their `upstream` requests, and `broad: true` on a tool that can read more than its name says (a generic lookup by path or a raw query).
 - Instance policy (writes, disabled tools, audit, and any allowlist you add) comes from the host's `policy` option when it is given, through `runInCallScope` in `src/<name>/policy.ts` (every gateway call runs in a scope of its own, with or without a host policy): every policy function reads `currentInstancePolicy()` first and the environment only outside a host policy. Add new policy settings to `InstancePolicy` and `resolveInstancePolicy` as well as to the environment. Limits stay process-wide and environment-based.
 
@@ -80,20 +80,25 @@ not held to these guarantees.
 
 **Not guaranteed (residual risk):** a vendor that deliberately echoes the
 customer's own key back in data. Results are redacted on a best-effort
-basis: the exact key, its URL- and JSON-encoded forms and any piece of it of
-6 characters or more, in strings, object keys and the string form of
-numbers and booleans, are replaced by `"‹redacted›"` before anything is
-serialised. A key that comes back otherwise transformed (split into pieces
-shorter than 6 characters, reversed, re-encoded, hashed) is not recognised.
-Such data reaches only the tenant whose key it is, which already holds the
-key.
+basis: the exact key and its URL- and JSON-encoded forms, in strings, object
+keys and the string form of numbers and booleans, are replaced by
+`"‹redacted›"` before anything is serialised. Only the whole key is matched
+in a result or an error text: the system's data is passed on as it came, and
+a text that only shares some characters with the key is ordinary data. A key
+that comes back otherwise transformed (cut short, split into pieces,
+reversed, re-encoded, hashed) is not recognised. Such data reaches only the
+tenant whose key it is, which already holds the key.
 
-**What leaves a gateway holds no piece of the key.** This is checked at
+**What leaves a gateway does not hold the key.** This is checked at
 the sink, not inferred from our texts: every output is checked in its final
-form, and one that holds a piece of 6 characters of the key (or of one of
-its encoded forms) is replaced by a fixed fallback. The outputs are the tool
-list, every tool result as a whole (outer fields such as `isError`
-included), audit records and stderr lines, and construction errors. A result becomes a fixed
+form, and one that fails the check is replaced by a fixed fallback. A tool
+result as a whole (outer fields such as `isError` included) must not hold
+the whole key in any of its forms; the tool list, audit records, stderr
+lines and construction errors must not hold a piece of 6 characters of the
+key (or of one of its encoded forms). Pieces are looked for only there,
+never in what goes back to the caller (`SecretRedactor.forRecords`), and a
+value derived from a secret and something public (base64 of `id:secret`,
+say) is added with `addDerived`, so it is only ever matched whole. A result becomes a fixed
 "withheld" error, an audit record or line becomes a fixed one, and a
 construction error becomes the fixed refusal. Every error a gateway throws is a fresh error in final form: no `cause`, a `stack` of only `name: message` (no frames, paths or function names), and name, message and stack masked against the secret. The fallbacks are a small,
 closed set (`src/fallbacks.ts`), and a key that shares a piece with any of

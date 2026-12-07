@@ -281,7 +281,8 @@ export class PipedriveClient implements UpstreamClient {
       this.oauth = { clientId, clientSecret, basic };
       this.refreshToken = refreshToken;
       this.onRefreshToken = options.onRefreshToken;
-      this.redactor.addSecret(clientSecret).addSecret(basic).addSecret(refreshTokenSecret(refreshToken));
+      // The Basic credentials begin with what the client id gives, so they are only ever matched whole (addDerived).
+      this.redactor.addSecret(clientSecret).addDerived(basic).addSecret(refreshTokenSecret(refreshToken));
       if (options.baseUrl === undefined) throw new ConfigError("OAuth access needs the user's company address as baseUrl.");
       this.baseUrl = trimTrailingSlash(options.baseUrl);
       assertSafeUrl(this.baseUrl, isCompanyHost, 'baseUrl', loopback);
@@ -402,8 +403,8 @@ export class PipedriveClient implements UpstreamClient {
       body: new URLSearchParams({ grant_type: 'refresh_token', refresh_token: this.refreshToken as string }).toString(),
     };
     // An access token that shares a piece with one of this server's own texts could not be kept apart from them in an
-    // answer (the sink check would withhold the answer, or a fallback). Such a token is not used: the renewal is asked
-    // once more, and Pipedrive hands out a new access token each time.
+    // audit record, a log line or a fallback (they are checked by piece). Such a token is not used: the renewal is
+    // asked once more, and Pipedrive hands out a new access token each time.
     for (let attempt = 1; ; attempt += 1) {
       const token = await this.requestAccessToken(init);
       if (admitsKey(token)) return this.keepAccessToken(token);

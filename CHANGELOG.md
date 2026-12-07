@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.5.1
+
+- Redaction of answers: only whole secrets and their encoded forms (as they
+  are, URL-encoded, JSON-escaped) are removed from what goes back to the
+  caller: results, their data, error texts and the values `resolveChange`
+  gives for the host's log. Pipedrive's data is otherwise passed on as it
+  came, and a result is withheld only when it still holds a whole secret.
+  Pieces of a secret are redacted only in audit records, log lines and
+  construction errors (`SecretRedactor.forRecords`).
+- `SecretRedactor.addDerived`: a value derived from a secret and something
+  that is not secret is matched whole only. The Basic credentials of OAuth
+  access (base64 of the client id and secret) are added this way.
+- When one secret contains another, the longer one is replaced first.
+- New `test/gateway-whole-secret.test.ts`, with a case for each secret: the
+  API token, the client secret, the refresh token and the one Pipedrive
+  rotates to, the access token, the pseudonym key and the Basic credentials.
+
 ## 0.5.0
 
 - Delete tools, annotated destructive (`riskLevel: 'destructive'`), each
