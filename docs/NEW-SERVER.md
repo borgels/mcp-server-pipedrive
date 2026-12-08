@@ -136,7 +136,7 @@ npm cannot configure a trusted publisher for a package that does not exist yet.
 
 ## 7. Later releases
 
-See "Releasing" in the README: bump the version, update the changelog, merge, push a `vX.Y.Z` tag.
+See "Releasing" in [development.md](development.md): bump the version, update the changelog, merge, push a `vX.Y.Z` tag.
 
 ## 8. Listings
 
