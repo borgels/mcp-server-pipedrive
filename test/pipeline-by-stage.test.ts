@@ -4,7 +4,10 @@ import { AjvJsonSchemaValidator } from '@modelcontextprotocol/sdk/validation/ajv
 import { describe, expect, it } from 'vitest';
 import { pipedriveGatewayTools, pipedriveToolCatalog } from '../src/gateway.js';
 import { PIPELINE_BY_STAGE_OUTPUT, pipelineByStage, probabilityOf, todayIn } from '../src/pipeline-form.js';
-import { testGateway } from './helpers.js';
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { createServer } from '../src/server.js';
+import { testClient, testGateway } from './helpers.js';
 
 const TOKEN = 'tttt-gggg-wwww-vvvv-1';
 
@@ -47,7 +50,7 @@ function pipedrive(pages: Array<{ data: unknown[]; next?: string }>, user: Recor
     }
     return Response.json({ success: false, error: 'no stub' }, { status: 404 });
   }) as typeof fetch;
-  return { gw: testGateway({ apiToken: TOKEN, fetchImpl }), queries };
+  return { gw: testGateway({ apiToken: TOKEN, fetchImpl }), queries, fetchImpl };
 }
 
 describe('pipeline_by_stage', () => {
@@ -158,6 +161,44 @@ describe('pipeline_by_stage', () => {
     expect(data.currency).toBeNull();
     expect(data.asOf).toBe(new Date().toISOString().slice(0, 10));
     expect(data.totals).toEqual({ dealCount: 1, amount: 5, weightedAmount: null, withoutAmount: 0 });
+  });
+
+  it('follows a cursor after an empty page, and is not complete when a cursor cannot be sent back', async () => {
+    const { gw, queries } = pipedrive([
+      { data: [], next: 'NEXT1' },
+      { data: [deal(1, { pipeline_id: 1, stage_id: 11, value: 10, currency: 'DKK' })] },
+    ]);
+    const data = (await gw.callTool('pipeline_by_stage', {})).structuredContent as { complete: boolean; totals: { dealCount: number } };
+    expect(queries).toHaveLength(2);
+    expect(data.complete).toBe(true);
+    expect(data.totals.dealCount).toBe(1);
+
+    const odd = pipedrive([{ data: [deal(1, { pipeline_id: 1, stage_id: 11, value: 10, currency: 'DKK' })], next: 'not a cursor?' }]);
+    const partial = (await odd.gw.callTool('pipeline_by_stage', {})).structuredContent as { complete: boolean };
+    expect(odd.queries).toHaveLength(1);
+    expect(partial.complete).toBe(false);
+  });
+
+  it('rounds half a cent up', async () => {
+    const { gw } = pipedrive([{ data: [deal(1, { pipeline_id: 1, stage_id: 11, value: 1.15, currency: 'DKK', probability: 50 })] }]);
+    const data = (await gw.callTool('pipeline_by_stage', {})).structuredContent as { totals: { weightedAmount: number } };
+    expect(data.totals.weightedAmount).toBe(0.58);
+  });
+
+  it('advertises the form and answers with structuredContent on the MCP server too', async () => {
+    const { fetchImpl } = pipedrive([{ data: [deal(1, { pipeline_id: 1, stage_id: 11, value: 10, currency: 'DKK' })] }]);
+    const server = createServer({ client: testClient({ apiToken: TOKEN, fetchImpl }) } as never);
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    const mcp = new Client({ name: 'test', version: '0.0.0' });
+    await Promise.all([server.connect(serverTransport), mcp.connect(clientTransport)]);
+    const { tools } = await mcp.listTools();
+    const listed = tools.find(tool => tool.name === 'pipedrive_pipeline_by_stage');
+    expect(listed?.outputSchema?.required).toEqual(PIPELINE_BY_STAGE_OUTPUT.required);
+    expect(tools.filter(tool => tool.outputSchema).map(tool => tool.name)).toEqual(['pipedrive_pipeline_by_stage']);
+    const result = await mcp.callTool({ name: 'pipedrive_pipeline_by_stage', arguments: {} });
+    expect(result.isError).toBeFalsy();
+    expect(fits(result.structuredContent).valid).toBe(true);
+    expect((result.structuredContent as { totals: { amount: number } }).totals.amount).toBe(10);
   });
 });
 

@@ -454,8 +454,10 @@ async function allPages<S extends z.ZodType>(client: UpstreamClient, path: strin
   for (let page = 0; page < MAX_PAGES; page += 1) {
     const answer = parse(v2List(row), await client.get(path, { limit: 500, cursor }));
     rows.push(...((answer.data ?? []) as Array<z.infer<S>>));
-    cursor = nextCursor(answer.additional_data?.next_cursor);
-    if (cursor === null) return { rows, complete: true };
+    const raw = answer.additional_data?.next_cursor;
+    cursor = nextCursor(raw);
+    // A cursor this server will not send back is not the end: what follows it was not read.
+    if (cursor === null) return { rows, complete: raw === null || raw === undefined || raw === '' };
   }
   return { rows, complete: false };
 }
@@ -493,8 +495,10 @@ const PIPELINE_PAGE = 500;
  * every page) and the open deals (GET /api/v2/deals?status=open, 500 a page, at most 10,000). A deal's value counts in
  * the company currency when the deal has that currency (or none); Pipedrive gives no converted value per deal, so a
  * deal in another currency is counted only in notInCurrency. Probabilities are percentages in Pipedrive: the deal's
- * own when set, else its stage's deal_probability. Only ids, names of pipelines and stages, values and probabilities
- * are passed on: no deal title, owner, person or organization.
+ * own when set, else its stage's deal_probability. The currency is the user's default currency (users/me), the one
+ * Pipedrive itself sums the pipeline in for that user; Pipedrive has no company currency in its API. Archived deals are
+ * not read: like Pipedrive's pipeline view, /api/v2/deals leaves them out. Only ids, names of pipelines and stages,
+ * values and probabilities are passed on: no deal title, owner, person or organization.
  */
 export async function pipelineByStageOf(client: UpstreamClient, input: { pipelineId?: number; ownerId?: number }): Promise<Json> {
   const user = parse(me, await client.get(`${V1}/users/me`)).data;
@@ -522,7 +526,9 @@ export async function pipelineByStageOf(client: UpstreamClient, input: { pipelin
   const deals: FormDeal[] = [];
   let cursor: string | null = null;
   let more = false;
-  for (let read = 0; read < PIPELINE_MAX_DEALS; ) {
+  let unreadCursor = false;
+  // At most 20 pages, also when a page comes back short or empty.
+  for (let pageNo = 0; pageNo < PIPELINE_MAX_DEALS / PIPELINE_PAGE; pageNo += 1) {
     const page = parse(
       v2List(deal),
       await client.get(`${V2}/deals`, {
@@ -534,7 +540,6 @@ export async function pipelineByStageOf(client: UpstreamClient, input: { pipelin
       }),
     );
     const rows = page.data ?? [];
-    read += rows.length;
     for (const row of rows) {
       // Open only, as asked: a deal that says otherwise or is deleted is not counted.
       if ((row.status ?? 'open') !== 'open' || row.is_deleted) continue;
@@ -550,15 +555,19 @@ export async function pipelineByStageOf(client: UpstreamClient, input: { pipelin
         probability: probabilityOf(row.probability, true),
       });
     }
-    cursor = nextCursor(page.additional_data?.next_cursor);
-    more = cursor !== null && rows.length > 0;
+    // Pipedrive's cursor is the only end marker: an empty page with a cursor is followed, and a cursor this server will
+    // not send back means the rest was not read.
+    const raw = page.additional_data?.next_cursor;
+    cursor = nextCursor(raw);
+    unreadCursor = cursor === null && raw !== null && raw !== undefined && raw !== '';
+    more = cursor !== null;
     if (!more) break;
   }
   return {
     ...pipelineByStage({
       currency,
       asOf: todayIn(user.timezone_name),
-      complete: !more && pipelinePages.complete && stagePages.complete,
+      complete: !more && !unreadCursor && pipelinePages.complete && stagePages.complete,
       pipelines: formPipelines,
       deals,
     }),

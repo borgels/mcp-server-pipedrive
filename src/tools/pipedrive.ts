@@ -312,7 +312,7 @@ export const PIPEDRIVE_TOOLS: ToolDefinition[] = [
   defineTool({
     name: 'pipedrive_pipeline_by_stage',
     title: 'Pipeline by stage (Pipedrive)',
-    description: `The open deals summed per pipeline and stage, in the pipeline order: number of deals, value and weighted value (value times probability) in the company's default currency, with the totals; also stages with no deals. Answers "what is in the pipeline?" in one call. Won and lost deals are not counted. A deal in another currency is counted (notInCurrency) but left out of the amounts, as Pipedrive gives no converted value per deal; deals without a value (0) are counted in withoutAmount. Reads at most ${PIPELINE_MAX_DEALS.toLocaleString('en-US')} open deals; complete says whether all were read.`,
+    description: `The open deals summed per pipeline and stage, in the pipeline order: number of deals, value and weighted value (value times probability) in the user's default currency (Pipedrive's company default unless the user changed it), with the totals; also stages with no deals. Answers "what is in the pipeline?" in one call. Won, lost and archived deals are not counted, as in Pipedrive's pipeline view. A deal in another currency is counted (notInCurrency) but left out of the amounts, as Pipedrive gives no converted value per deal; deals without a value (0) are counted in withoutAmount. Reads at most ${PIPELINE_MAX_DEALS.toLocaleString('en-US')} open deals; complete says whether all were read.`,
     inputShape: {
       pipelineId: flexibleId('Only this pipeline (id, from list_pipelines); default all.').optional(),
       ownerId: flexibleId('Only deals owned by this user (from list_users).').optional(),
@@ -923,10 +923,13 @@ export function registerTools(server: McpServer, client: RedactingClient): void 
         title: tool.title,
         description: tool.description,
         inputSchema: tool.inputSchema,
+        // The fixed form of the answer (pipeline_by_stage): advertised here as on the gateway, and every successful
+        // answer carries it as structuredContent, which the SDK checks against it.
+        ...(tool.outputSchema ? { outputSchema: z.fromJSONSchema(tool.outputSchema as never) } : {}),
         annotations: tool.annotations,
       },
       async (input: Record<string, unknown>) => {
-        let result: { content: Array<{ type: 'text'; text: string }>; isError?: true };
+        let result: { content: Array<{ type: 'text'; text: string }>; structuredContent?: Record<string, unknown>; isError?: true };
         try {
           // In a scope with this server's redactor, like a gateway call: audit records and context are redacted.
           const data = await runInCallScope({ redactor: client.redactor }, () => executeTool(tool, client, input));
@@ -1085,6 +1088,10 @@ function mcpToolResult(tool: ToolDefinition, data: unknown) {
   const content: Array<{ type: 'text'; text: string }> = [{ type: 'text', text: compactJson(data) }];
   if (tool.returnsUpstreamContent) {
     content.push({ type: 'text', text: UNTRUSTED_RESULT_NOTE });
+  }
+  // A tool with a fixed form gives its answer as data too; the text holds the same JSON for clients that read text.
+  if (tool.outputSchema && data !== null && typeof data === 'object' && !Array.isArray(data)) {
+    return { content, structuredContent: data as Record<string, unknown> };
   }
   return { content };
 }

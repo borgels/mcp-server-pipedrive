@@ -382,7 +382,7 @@ export const FIXED_CORPUS: readonly string[] = [
   "The new note text.",
   "The note (from list_notes).",
   "The note text.",
-  "The open deals summed per pipeline and stage, in the pipeline order: number of deals, value and weighted value (value times probability) in the company's default currency, with the totals; also stages with no deals. Answers \"what is in the pipeline?\" in one call. Won and lost deals are not counted. A deal in another currency is counted (notInCurrency) but left out of the amounts, as Pipedrive gives no converted value per deal; deals without a value (0) are counted in withoutAmount. Reads at most ",
+  "The open deals summed per pipeline and stage, in the pipeline order: number of deals, value and weighted value (value times probability) in the user's default currency (Pipedrive's company default unless the user changed it), with the totals; also stages with no deals. Answers \"what is in the pipeline?\" in one call. Won, lost and archived deals are not counted, as in Pipedrive's pipeline view. A deal in another currency is counted (notInCurrency) but left out of the amounts, as Pipedrive gives no converted value per deal; deals without a value (0) are counted in withoutAmount. Reads at most ",
   "The open stages in the pipeline order, also those with 0 deals; won and lost stages are not listed.",
   "The organization (from search_organizations).",
   "The organization it is about.",

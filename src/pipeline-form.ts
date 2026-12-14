@@ -70,7 +70,8 @@ export interface PipelineByStage {
   }>;
 }
 
-const round2 = (value: number): number => Math.round(value * 100) / 100 + 0;
+/** Two decimals, half up as on paper: 0.575 is 0.58 (the binary 57.4999… is read at 15 digits first). */
+const round2 = (value: number): number => Math.round(Number((value * 100).toPrecision(15))) / 100 + 0;
 
 /** A probability as 0..1, from a fraction or (percent: true) a percentage; anything else is null. */
 export function probabilityOf(value: unknown, percent = false): number | null {

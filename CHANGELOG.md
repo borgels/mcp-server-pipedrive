@@ -3,14 +3,16 @@
 ## 0.6.0
 
 - `pipedrive_pipeline_by_stage`: the open deals summed per pipeline and stage,
-  in the pipeline order, with every stage (also those with 0 deals; won and
-  lost deals are not counted): number of deals, value and weighted value
-  (value times probability) in the company's default currency, and the
-  totals. Input `pipelineId` and `ownerId`, both optional. Reads the user's
+  in the pipeline order, with every stage (also those with 0 deals; won,
+  lost and archived deals are not counted, as in Pipedrive's pipeline view):
+  number of deals, value and weighted value (value times probability) in the
+  user's default currency (Pipedrive's API has no company currency; it is the
+  company's default unless the user changed it), and the totals. Input `pipelineId` and `ownerId`, both optional. Reads the user's
   company currency and time zone (`GET /api/v1/users/me`), the pipelines and
   stages (`GET /api/v2/pipelines`, `GET /api/v2/stages`) and the open deals
   (`GET /api/v2/deals?status=open`, 500 a page, at most 10,000; `complete`
-  says whether all were read). Pipedrive gives no converted value per deal,
+  says whether all were read; the cursor is followed also after an empty
+  page, and a cursor the server will not send back makes it false). Pipedrive gives no converted value per deal,
   so a deal in another currency is counted in `notInCurrency` and left out of
   the amounts; a deal without a value (0) is counted in `withoutAmount`.
   Probability: the deal's own, else its stage's `deal_probability`. No deal
@@ -18,7 +20,11 @@
 - The answer has a fixed form (`outputSchema`, from `src/pipeline-form.ts`),
   the same in the HubSpot server, so a host can show one card for both.
   Gateway definitions and catalog entries carry `outputSchema` on the tools
-  that have one.
+  that have one, and so does the MCP server's tool list; its successful
+  answers carry `structuredContent` too. Amounts are rounded half up to two
+  decimals (0.575 is 0.58).
+- Pipelines and stages read over several pages are no longer reported
+  complete when Pipedrive gives a cursor the server will not send back.
 
 ## 0.5.1
 
