@@ -9,6 +9,7 @@ import {
   type InstancePolicy,
 } from './pipedrive/policy.js';
 import { ConfigError } from './config-env.js';
+import { fitsOutput } from './output-check.js';
 import { failureFrom, failureMetadata, formatUnknownError, redactDeep, SecretRedactor, type FailureMetadata, type Redactor } from './errors.js';
 import { fixedOutputs, withheldResult } from './fallbacks.js';
 import { admitsKey, keyRefusedText, leaksSecret, sealedError } from './key-admission.js';
@@ -508,7 +509,9 @@ function buildGateway(options: PipedriveGatewayOptions, credential: Admitted) {
                 JSON.parse(JSON.stringify(redactDeep(redactDeep(result, redactor), redactor))) as GatewayToolResult,
               ),
             );
-            return leaksSecret(final, redactor) ? withheldResult() : final;
+            if (leaksSecret(final, redactor)) return withheldResult();
+            // An answer in a fixed form that redaction broke (a value matched the key) is withheld, not passed on.
+            return keepsForm(toolName, final) ? final : withheldResult();
           },
         ),
       );
@@ -587,6 +590,13 @@ function jsonResult(text: string, structuredContent: unknown): GatewayToolResult
     content: [{ type: 'text', text }],
     structuredContent: (structuredContent ?? null) as GatewayJsonValue,
   };
+}
+
+/** False when a successful answer of a tool with a fixed form (outputSchema) does not fit it. */
+function keepsForm(toolName: string, result: GatewayToolResult): boolean {
+  if (result.isError || result.structuredContent === undefined) return true;
+  const schema = pipedriveGatewayTools.find(tool => tool.name === toolName)?.outputSchema;
+  return schema === undefined || fitsOutput(schema, result.structuredContent);
 }
 
 /**

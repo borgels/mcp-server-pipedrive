@@ -3,7 +3,8 @@
  * every CRM server of this family (HubSpot, Pipedrive), so a host can show one card for all of them. This file is
  * shared word for word between those servers; only the reading of the system's API differs.
  *
- * Amounts are numbers in the company currency, rounded to two decimals. A deal whose amount is in another currency,
+ * Amounts are numbers in one currency (the company's, or where the system has none, the user's default), rounded to
+ * two decimals, half away from zero. A deal whose amount is in another currency,
  * with no amount in the company currency beside it, is counted in dealCount and notInCurrency, never in a sum. A deal
  * without an amount (none, or 0) is counted in dealCount and withoutAmount. The weighted amount is each deal's amount
  * times its probability (the deal's own when the system gives one, else its stage's); it is null where a counted
@@ -70,8 +71,11 @@ export interface PipelineByStage {
   }>;
 }
 
-/** Two decimals, half up as on paper: 0.575 is 0.58 (the binary 57.4999… is read at 15 digits first). */
-const round2 = (value: number): number => Math.round(Number((value * 100).toPrecision(15))) / 100 + 0;
+/** Two decimals, half away from zero as on paper: 0.575 is 0.58 and -0.575 is -0.58 (read at 15 digits first). */
+const round2 = (value: number): number => (Math.sign(value) * Math.round(Number(Math.abs(value * 100).toPrecision(15)))) / 100 + 0;
+
+/** Larger than any real deal; an amount beyond it is read as no amount, so no sum can overflow to Infinity. */
+const MAX_AMOUNT = 1e15;
 
 /** A probability as 0..1, from a fraction or (percent: true) a percentage; anything else is null. */
 export function probabilityOf(value: unknown, percent = false): number | null {
@@ -81,10 +85,10 @@ export function probabilityOf(value: unknown, percent = false): number | null {
   return fraction >= 0 && fraction <= 1 ? Math.round(fraction * 10_000) / 10_000 : null;
 }
 
-/** An amount as a finite number, or null. */
+/** An amount as a finite number below MAX_AMOUNT in size, or null. */
 export function amountOf(value: unknown): number | null {
   const number = typeof value === 'string' && value.trim() !== '' ? Number(value) : value;
-  return typeof number === 'number' && Number.isFinite(number) ? number : null;
+  return typeof number === 'number' && Number.isFinite(number) && Math.abs(number) < MAX_AMOUNT ? number : null;
 }
 
 /** Today (YYYY-MM-DD) in the account's time zone; UTC when it gives none or one that is not known. */
@@ -183,7 +187,7 @@ export function pipelineByStage(given: {
 // The fixed form (outputSchema)
 
 const count = { type: 'integer', minimum: 0 } satisfies JsonObject;
-const amount = { type: 'number', description: 'In the company currency, rounded to two decimals.' } satisfies JsonObject;
+const amount = { type: 'number', description: 'In the currency named by currency, rounded to two decimals.' } satisfies JsonObject;
 const weightedAmount = {
   type: ['number', 'null'],
   description: "Each deal's amount times its probability (the deal's own, else its stage's), rounded to two decimals; null when a counted amount has no probability.",
@@ -206,7 +210,7 @@ const totalsOutput = {
 export const PIPELINE_BY_STAGE_OUTPUT = {
   type: 'object',
   properties: {
-    currency: { type: ['string', 'null'], pattern: '^[A-Z]{3}$', description: "ISO 4217 code of the company currency, or null when the system gives none." },
+    currency: { type: ['string', 'null'], pattern: '^[A-Z]{3}$', description: "ISO 4217 code of the currency the amounts are in: the company currency where the system has one, else the user's default currency (Pipedrive); null when the system gives none." },
     asOf: { type: 'string', pattern: String.raw`^\d{4}-\d{2}-\d{2}$`, description: "Today in the account's time zone." },
     complete: { type: 'boolean', description: 'False when not every open deal was read; the sums then cover only those read.' },
     notInCurrency: { ...count, description: 'Open deals left out of the amounts because their amount is only in another currency; still in dealCount.' },

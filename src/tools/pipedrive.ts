@@ -12,6 +12,7 @@ import {
 import { assertAuditLogWritable, auditTarget, newRequestId, writeAuditEvent } from '../pipedrive/audit.js';
 import { readOnlyClient, type UpstreamClient } from '../pipedrive/client.js';
 import { formatUnknownError, redactDeep, type SecretRedactor } from '../errors.js';
+import { fitsOutput } from '../output-check.js';
 import { withheldResult } from '../fallbacks.js';
 import { leaksSecret } from '../key-admission.js';
 import {
@@ -936,6 +937,10 @@ export function registerTools(server: McpServer, client: RedactingClient): void 
           // Pipedrive data can echo a token, in values or in object keys: redacted as data before it is serialised (a
           // serialised token is escaped and no longer matches), as on the gateway.
           result = mcpToolResult(tool, redactDeep(redactDeep(data, client.redactor), client.redactor));
+          // An answer in a fixed form that redaction broke (a value matched the key) is withheld, not passed on.
+          if (tool.outputSchema && result.structuredContent !== undefined && !fitsOutput(tool.outputSchema, result.structuredContent)) {
+            return withheldResult();
+          }
         } catch (error) {
           // Central redaction with this instance's secrets: no error text reaches the client unredacted.
           result = { isError: true, content: [{ type: 'text' as const, text: formatUnknownError(error, client.redactor) }] };

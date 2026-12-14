@@ -21,8 +21,11 @@
   the same in the HubSpot server, so a host can show one card for both.
   Gateway definitions and catalog entries carry `outputSchema` on the tools
   that have one, and so does the MCP server's tool list; its successful
-  answers carry `structuredContent` too. Amounts are rounded half up to two
-  decimals (0.575 is 0.58).
+  answers carry `structuredContent` too. Amounts are rounded half away from
+  zero to two decimals (0.575 is 0.58), and an amount of 10^15 or more is read
+  as no amount. An answer that redaction would take out of its form (a value
+  that matches the key) is withheld, on the gateway and the MCP server
+  (`src/output-check.ts`).
 - Pipelines and stages read over several pages are no longer reported
   complete when Pipedrive gives a cursor the server will not send back.
 

@@ -3,7 +3,7 @@
 import { AjvJsonSchemaValidator } from '@modelcontextprotocol/sdk/validation/ajv';
 import { describe, expect, it } from 'vitest';
 import { pipedriveGatewayTools, pipedriveToolCatalog } from '../src/gateway.js';
-import { PIPELINE_BY_STAGE_OUTPUT, pipelineByStage, probabilityOf, todayIn } from '../src/pipeline-form.js';
+import { amountOf, PIPELINE_BY_STAGE_OUTPUT, pipelineByStage, probabilityOf, todayIn } from '../src/pipeline-form.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { createServer } from '../src/server.js';
@@ -179,6 +179,14 @@ describe('pipeline_by_stage', () => {
     expect(partial.complete).toBe(false);
   });
 
+  it('withholds an answer that redaction would take out of its form', async () => {
+    const { fetchImpl } = pipedrive([{ data: [deal(1, { pipeline_id: 1, stage_id: 11, value: 87654321098765.4, currency: 'DKK' })] }]);
+    const gw = testGateway({ apiToken: '87654321098765.4', fetchImpl });
+    const result = await gw.callTool('pipeline_by_stage', {});
+    expect(result.isError).toBe(true);
+    expect(JSON.stringify(result)).not.toContain('87654321098765');
+  });
+
   it('rounds half a cent up', async () => {
     const { gw } = pipedrive([{ data: [deal(1, { pipeline_id: 1, stage_id: 11, value: 1.15, currency: 'DKK', probability: 50 })] }]);
     const data = (await gw.callTool('pipeline_by_stage', {})).structuredContent as { totals: { weightedAmount: number } };
@@ -209,6 +217,23 @@ describe('the shared form', () => {
     expect(probabilityOf('abc')).toBeNull();
     expect(probabilityOf(1.5)).toBeNull();
     expect(probabilityOf(null)).toBeNull();
+  });
+
+  it('rounds half away from zero, and reads an amount no deal has as no amount', () => {
+    const stage = { id: 's', name: 'S', probability: 0.5 };
+    const one = (amount: number) =>
+      pipelineByStage({
+        currency: 'DKK',
+        asOf: '2026-12-14',
+        complete: true,
+        pipelines: [{ id: 'p', name: 'P', stages: [stage] }],
+        deals: [{ pipelineId: 'p', stageId: 's', amount: amountOf(amount), otherCurrency: false, probability: null }],
+      });
+    expect(one(-1.15).totals.weightedAmount).toBe(-0.58);
+    expect(one(1.15).totals.weightedAmount).toBe(0.58);
+    const huge = one(1e307);
+    expect(fits(huge).valid).toBe(true);
+    expect(huge.totals).toEqual({ dealCount: 1, amount: 0, weightedAmount: 0, withoutAmount: 1 });
   });
 
   it('fits the form also when there is nothing', () => {
