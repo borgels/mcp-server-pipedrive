@@ -1,5 +1,38 @@
 # Changelog
 
+## 0.6.0
+
+- `pipedrive_pipeline_by_stage`: the open deals summed per pipeline and stage,
+  in the pipeline order, with every stage (also those with 0 deals; won,
+  lost and archived deals are not counted, as in Pipedrive's pipeline view):
+  number of deals, value and weighted value (value times probability) in the
+  user's default currency (Pipedrive's API has no company currency; it is the
+  company's default unless the user changed it), and the totals. Input `pipelineId` and `ownerId`, both optional. Reads the user's
+  company currency and time zone (`GET /api/v1/users/me`), the pipelines and
+  stages (`GET /api/v2/pipelines`, `GET /api/v2/stages`) and the open deals
+  (`GET /api/v2/deals?status=open`, 500 a page, at most 10,000; `complete`
+  says whether all were read; the cursor is followed also after an empty
+  page, a deal on two pages counts once, and a cursor the server will not
+  send back, or one already followed, makes it false). Pipedrive gives no converted value per deal,
+  so a deal in another currency, or without one, is counted in `notInCurrency`
+  and left out of the amounts; a deal without a value (0) is counted in `withoutAmount`.
+  Probability: the deal's own, else its stage's `deal_probability`. No deal
+  title, owner, person or organization is returned.
+- The answer has a fixed form (`outputSchema`, from `src/pipeline-form.ts`),
+  the same in the HubSpot server, so a host can show one card for both.
+  Gateway definitions and catalog entries carry `outputSchema` on the tools
+  that have one, and so does the MCP server's tool list; its successful
+  answers carry `structuredContent` too. Amounts are summed exactly (as
+  integers) and rounded half away from
+  zero to two decimals (0.575 is 0.58), and an amount of 10^15 or more is read
+  as no amount. An answer that redaction would take out of its form (a value
+  that matches the key) is withheld, on the gateway and the MCP server
+  (`src/output-check.ts`).
+- Pipelines and stages read over several pages are no longer reported
+  complete when Pipedrive gives a cursor the server will not send back. A list
+  answer without `data`, or with `success: false`, is an error, not an empty
+  last page.
+
 ## 0.5.1
 
 - Redaction of answers: only whole secrets and their encoded forms (as they

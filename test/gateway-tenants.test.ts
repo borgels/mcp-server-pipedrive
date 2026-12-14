@@ -211,6 +211,7 @@ const SAMPLE_INPUTS: Record<string, GatewayJsonObject> = {
   check_connection: {},
   list_users: {},
   list_pipelines: {},
+  pipeline_by_stage: { ownerId: '7' },
   search_deals: { pipelineId: 1, stageId: 2, status: 'open', updatedSince: '2026-01-01' },
   get_deal: { dealId: 23 },
   search_persons: { query: 'Hansen', orgId: 22 },

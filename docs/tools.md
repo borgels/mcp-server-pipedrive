@@ -13,6 +13,7 @@ Writes are turned on with `PIPEDRIVE_ENABLE_WRITES=true` or `policy.enableWrites
 | `pipedrive_check_connection` | Whether the token works: the user id, the company, its currency and time zone. |
 | `pipedrive_list_users` | The company's users (owners of records): id, name, e-mail, active. |
 | `pipedrive_list_pipelines` | The pipelines and their stages in order, with win probability. |
+| `pipedrive_pipeline_by_stage` | The open deals summed per pipeline and stage: count, value and weighted value in the user's default currency (fixed answer form). |
 | `pipedrive_search_deals` | Deals by text, or listed by pipeline, stage, status, owner, person, organization or last change. |
 | `pipedrive_get_deal` | One deal. |
 | `pipedrive_search_persons` | Persons by text (name, e-mail, phone), or listed by organization, owner or last change. |

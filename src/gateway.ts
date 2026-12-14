@@ -9,6 +9,7 @@ import {
   type InstancePolicy,
 } from './pipedrive/policy.js';
 import { ConfigError } from './config-env.js';
+import { fitsOutput } from './output-check.js';
 import { failureFrom, failureMetadata, formatUnknownError, redactDeep, SecretRedactor, type FailureMetadata, type Redactor } from './errors.js';
 import { fixedOutputs, withheldResult } from './fallbacks.js';
 import { admitsKey, keyRefusedText, leaksSecret, sealedError } from './key-admission.js';
@@ -81,6 +82,11 @@ export interface GatewayToolDefinition {
   riskLevel: GatewayRiskLevel;
   enabledByDefault: boolean;
   inputSchema: GatewayJsonObject;
+  /**
+   * The fixed form of the tool's answer (MCP outputSchema), as JSON Schema with an object root, on the tools whose
+   * answer the server composes itself (pipeline_by_stage). A successful call returns `structuredContent` that fits it.
+   */
+  outputSchema?: GatewayJsonObject;
 }
 
 /**
@@ -120,6 +126,8 @@ export interface GatewayToolCatalogEntry {
   readonly riskLevel: GatewayRiskLevel;
   readonly enabledByDefault: boolean;
   readonly inputSchema: { readonly [key: string]: GatewayReadonlyJsonValue };
+  /** The fixed form of the tool's answer, when it has one (see GatewayToolDefinition.outputSchema). */
+  readonly outputSchema?: { readonly [key: string]: GatewayReadonlyJsonValue };
   readonly upstream: readonly GatewayUpstreamOperation[];
   /**
    * True when the tool can read more than its name says (anything in the
@@ -200,6 +208,7 @@ function toGatewayDefinition(tool: ToolDefinition): GatewayToolDefinition {
     riskLevel: tool.annotations.readOnlyHint ? 'read' : tool.annotations.destructiveHint ? 'destructive' : 'write',
     enabledByDefault: tool.annotations.readOnlyHint,
     inputSchema: toGatewayJsonSchema(tool),
+    ...(tool.outputSchema ? { outputSchema: structuredClone(tool.outputSchema) as GatewayJsonObject } : {}),
   };
 }
 
@@ -500,7 +509,9 @@ function buildGateway(options: PipedriveGatewayOptions, credential: Admitted) {
                 JSON.parse(JSON.stringify(redactDeep(redactDeep(result, redactor), redactor))) as GatewayToolResult,
               ),
             );
-            return leaksSecret(final, redactor) ? withheldResult() : final;
+            if (leaksSecret(final, redactor)) return withheldResult();
+            // An answer in a fixed form that redaction broke (a value matched the key) is withheld, not passed on.
+            return keepsForm(toolName, final) ? final : withheldResult();
           },
         ),
       );
@@ -579,6 +590,15 @@ function jsonResult(text: string, structuredContent: unknown): GatewayToolResult
     content: [{ type: 'text', text }],
     structuredContent: (structuredContent ?? null) as GatewayJsonValue,
   };
+}
+
+/** False when a successful answer of a tool with a fixed form (outputSchema) does not fit it. */
+function keepsForm(toolName: string, result: GatewayToolResult): boolean {
+  if (result.isError || result.structuredContent === undefined) return true;
+  // The tool resolved as runCall resolves it: trimmed, with or without the prefix.
+  const name = typeof toolName === 'string' ? toolName.trim() : '';
+  const schema = name ? findTool(`${TOOL_PREFIX}${stripPrefix(name)}`)?.outputSchema : undefined;
+  return schema === undefined || fitsOutput(schema, result.structuredContent);
 }
 
 /**

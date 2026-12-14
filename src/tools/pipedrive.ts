@@ -12,6 +12,7 @@ import {
 import { assertAuditLogWritable, auditTarget, newRequestId, writeAuditEvent } from '../pipedrive/audit.js';
 import { readOnlyClient, type UpstreamClient } from '../pipedrive/client.js';
 import { formatUnknownError, redactDeep, type SecretRedactor } from '../errors.js';
+import { fitsOutput } from '../output-check.js';
 import { withheldResult } from '../fallbacks.js';
 import { leaksSecret } from '../key-admission.js';
 import {
@@ -27,6 +28,8 @@ import {
   listRecords,
   listUsers,
   mergeRecords,
+  PIPELINE_MAX_DEALS,
+  pipelineByStageOf,
   TARGET_KINDS,
   updateNote,
   updateRecord,
@@ -44,6 +47,7 @@ import {
   runInCallScope,
   validatePolicyConfig,
 } from '../pipedrive/policy.js';
+import { PIPELINE_BY_STAGE_OUTPUT } from '../pipeline-form.js';
 import { INTERNAL_VALUE_PATTERN, isInternalValue, isIsoDate, isRecordId, TIME_OF_DAY_PATTERN } from '../pipedrive/values.js';
 
 type ToolAnnotations =
@@ -124,6 +128,11 @@ export interface ToolDefinition<S extends z.ZodRawShape = z.ZodRawShape> {
   summary: string;
   /** Every upstream request the handler may make. */
   upstream: readonly UpstreamOperation[];
+  /**
+   * The fixed form of the answer (MCP outputSchema, JSON Schema with an object root), on a tool whose answer the server
+   * composes itself; every successful answer fits it. Published in the gateway definitions and catalog.
+   */
+  outputSchema?: { [key: string]: unknown };
   /** True when the tool can read more than its name says. */
   broad?: boolean;
   /** Write tools: what the change does. */
@@ -165,6 +174,9 @@ const change = (
 // Schemas
 
 const idSchema = (what: string) => z.number().int().positive().max(Number.MAX_SAFE_INTEGER).describe(what);
+/** An id as a number or as the string of digits an answer in a fixed form gives (pipeline_by_stage's ids are strings). */
+const flexibleId = (what: string) =>
+  z.union([z.number().int().positive().max(Number.MAX_SAFE_INTEGER), z.string().trim().regex(/^[1-9]\d{0,14}$/, 'must be a Pipedrive id (digits)')]).describe(what);
 /** An id field a write may clear with null (e.g. a deal's person). */
 const idOrNull = (what: string) => idSchema(what).nullable().optional();
 const internalValue = (what: string) =>
@@ -296,6 +308,31 @@ export const PIPEDRIVE_TOOLS: ToolDefinition[] = [
       { access: 'read', method: 'GET', path: `${V2}/stages` },
     ],
     handler: async client => listPipelines(client),
+  }),
+
+  defineTool({
+    name: 'pipedrive_pipeline_by_stage',
+    title: 'Pipeline by stage (Pipedrive)',
+    description: `The open deals summed per pipeline and stage, in the pipeline order: number of deals, value and weighted value (value times probability) in the user's default currency (Pipedrive's company default unless the user changed it), with the totals; also stages with no deals. Answers "what is in the pipeline?" in one call. Won, lost and archived deals are not counted, as in Pipedrive's pipeline view. A deal in another currency is counted (notInCurrency) but left out of the amounts, as Pipedrive gives no converted value per deal; deals without a value (0) are counted in withoutAmount. Reads at most ${PIPELINE_MAX_DEALS.toLocaleString('en-US')} open deals; complete says whether all were read.`,
+    inputShape: {
+      pipelineId: flexibleId('Only this pipeline (id, from list_pipelines); default all.').optional(),
+      ownerId: flexibleId('Only deals owned by this user (from list_users).').optional(),
+    },
+    annotations: READ_TOOL_ANNOTATIONS,
+    returnsUpstreamContent: true,
+    summary: 'Summed the open deals per pipeline and stage.',
+    upstream: [
+      { access: 'read', method: 'GET', path: `${V1}/users/me` },
+      { access: 'read', method: 'GET', path: `${V2}/pipelines` },
+      { access: 'read', method: 'GET', path: `${V2}/stages` },
+      { access: 'read', method: 'GET', path: `${V2}/deals` },
+    ],
+    outputSchema: PIPELINE_BY_STAGE_OUTPUT,
+    handler: async (client, input) =>
+      pipelineByStageOf(client, {
+        ...(input.pipelineId === undefined ? {} : { pipelineId: Number(input.pipelineId) }),
+        ...(input.ownerId === undefined ? {} : { ownerId: Number(input.ownerId) }),
+      }),
   }),
 
   // -------------------------------------------------------------------------
@@ -887,16 +924,23 @@ export function registerTools(server: McpServer, client: RedactingClient): void 
         title: tool.title,
         description: tool.description,
         inputSchema: tool.inputSchema,
+        // The fixed form of the answer (pipeline_by_stage): advertised here as on the gateway, and every successful
+        // answer carries it as structuredContent, which the SDK checks against it.
+        ...(tool.outputSchema ? { outputSchema: z.fromJSONSchema(tool.outputSchema as never) } : {}),
         annotations: tool.annotations,
       },
       async (input: Record<string, unknown>) => {
-        let result: { content: Array<{ type: 'text'; text: string }>; isError?: true };
+        let result: { content: Array<{ type: 'text'; text: string }>; structuredContent?: Record<string, unknown>; isError?: true };
         try {
           // In a scope with this server's redactor, like a gateway call: audit records and context are redacted.
           const data = await runInCallScope({ redactor: client.redactor }, () => executeTool(tool, client, input));
           // Pipedrive data can echo a token, in values or in object keys: redacted as data before it is serialised (a
           // serialised token is escaped and no longer matches), as on the gateway.
           result = mcpToolResult(tool, redactDeep(redactDeep(data, client.redactor), client.redactor));
+          // An answer in a fixed form that redaction broke (a value matched the key) is withheld, not passed on.
+          if (tool.outputSchema && result.structuredContent !== undefined && !fitsOutput(tool.outputSchema, result.structuredContent)) {
+            return withheldResult();
+          }
         } catch (error) {
           // Central redaction with this instance's secrets: no error text reaches the client unredacted.
           result = { isError: true, content: [{ type: 'text' as const, text: formatUnknownError(error, client.redactor) }] };
@@ -1049,6 +1093,10 @@ function mcpToolResult(tool: ToolDefinition, data: unknown) {
   const content: Array<{ type: 'text'; text: string }> = [{ type: 'text', text: compactJson(data) }];
   if (tool.returnsUpstreamContent) {
     content.push({ type: 'text', text: UNTRUSTED_RESULT_NOTE });
+  }
+  // A tool with a fixed form gives its answer as data too; the text holds the same JSON for clients that read text.
+  if (tool.outputSchema && data !== null && typeof data === 'object' && !Array.isArray(data)) {
+    return { content, structuredContent: data as Record<string, unknown> };
   }
   return { content };
 }
