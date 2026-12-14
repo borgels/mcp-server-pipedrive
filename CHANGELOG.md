@@ -13,8 +13,8 @@
   (`GET /api/v2/deals?status=open`, 500 a page, at most 10,000; `complete`
   says whether all were read; the cursor is followed also after an empty
   page, and a cursor the server will not send back makes it false). Pipedrive gives no converted value per deal,
-  so a deal in another currency is counted in `notInCurrency` and left out of
-  the amounts; a deal without a value (0) is counted in `withoutAmount`.
+  so a deal in another currency, or without one, is counted in `notInCurrency`
+  and left out of the amounts; a deal without a value (0) is counted in `withoutAmount`.
   Probability: the deal's own, else its stage's `deal_probability`. No deal
   title, owner, person or organization is returned.
 - The answer has a fixed form (`outputSchema`, from `src/pipeline-form.ts`),
@@ -27,7 +27,9 @@
   that matches the key) is withheld, on the gateway and the MCP server
   (`src/output-check.ts`).
 - Pipelines and stages read over several pages are no longer reported
-  complete when Pipedrive gives a cursor the server will not send back.
+  complete when Pipedrive gives a cursor the server will not send back. A list
+  answer without `data`, or with `success: false`, is an error, not an empty
+  last page.
 
 ## 0.5.1
 

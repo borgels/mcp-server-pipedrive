@@ -448,12 +448,18 @@ export async function listUsers(client: UpstreamClient, input: { activeOnly?: bo
 const MAX_PAGES = 5;
 
 /** Every page of a v2 list, up to MAX_PAGES; `complete` is false when there was more. */
+/** The rows of a list answer; an answer that says it failed, or has no data at all, is not an empty page. */
+function rowsOf<T>(answer: { success?: boolean | null; data?: T[] | null }): T[] {
+  if (answer.success === false || answer.data === undefined) throw new UnexpectedAnswerError();
+  return answer.data ?? [];
+}
+
 async function allPages<S extends z.ZodType>(client: UpstreamClient, path: string, row: S): Promise<{ rows: Array<z.infer<S>>; complete: boolean }> {
   const rows: Array<z.infer<S>> = [];
   let cursor: string | null = null;
   for (let page = 0; page < MAX_PAGES; page += 1) {
     const answer = parse(v2List(row), await client.get(path, { limit: 500, cursor }));
-    rows.push(...((answer.data ?? []) as Array<z.infer<S>>));
+    rows.push(...(rowsOf(answer) as Array<z.infer<S>>));
     const raw = answer.additional_data?.next_cursor;
     cursor = nextCursor(raw);
     // A cursor this server will not send back is not the end: what follows it was not read.
@@ -493,8 +499,8 @@ const PIPELINE_PAGE = 500;
  * pipeline_by_stage (src/pipeline-form.ts): the open deals summed per pipeline and stage. Reads the company's default
  * currency and time zone (GET /api/v1/users/me), the pipelines and stages (GET /api/v2/pipelines and /api/v2/stages,
  * every page) and the open deals (GET /api/v2/deals?status=open, 500 a page, at most 10,000). A deal's value counts in
- * the company currency when the deal has that currency (or none); Pipedrive gives no converted value per deal, so a
- * deal in another currency is counted only in notInCurrency. Probabilities are percentages in Pipedrive: the deal's
+ * that currency when the deal has it; Pipedrive gives no converted value per deal, so a deal in another currency, or
+ * without one, is counted only in notInCurrency. Probabilities are percentages in Pipedrive: the deal's
  * own when set, else its stage's deal_probability. The currency is the user's default currency (users/me), the one
  * Pipedrive itself sums the pipeline in for that user; Pipedrive has no company currency in its API. Archived deals are
  * not read: like Pipedrive's pipeline view, /api/v2/deals leaves them out. Only ids, names of pipelines and stages,
@@ -539,14 +545,15 @@ export async function pipelineByStageOf(client: UpstreamClient, input: { pipelin
         cursor,
       }),
     );
-    const rows = page.data ?? [];
+    const rows = rowsOf(page);
     for (const row of rows) {
       // Open only, as asked: a deal that says otherwise or is deleted is not counted.
       if ((row.status ?? 'open') !== 'open' || row.is_deleted) continue;
       if (input.pipelineId !== undefined && row.pipeline_id !== input.pipelineId) continue;
       const value = amountOf(row.value);
       const dealCurrency = row.currency ?? null;
-      const inCurrency = dealCurrency === null || dealCurrency === '' || dealCurrency === currency;
+      // A deal always has a currency in Pipedrive: one that is missing or unknown is not taken for the user's.
+      const inCurrency = currency !== null && dealCurrency === currency;
       deals.push({
         pipelineId: row.pipeline_id === null || row.pipeline_id === undefined ? null : String(row.pipeline_id),
         stageId: row.stage_id === null || row.stage_id === undefined ? null : String(row.stage_id),

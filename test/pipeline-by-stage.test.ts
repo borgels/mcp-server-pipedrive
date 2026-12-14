@@ -32,7 +32,7 @@ const STAGES = [
 const deal = (id: number, fields: Record<string, unknown>) => ({ id, title: `Aftale ${id}`, status: 'open', owner_id: 7, ...fields });
 
 /** A Pipedrive with the user, the pipelines, the stages and the open deals over `pages`; records the deal queries. */
-function pipedrive(pages: Array<{ data: unknown[]; next?: string }>, user: Record<string, unknown> = {}) {
+function pipedrive(pages: Array<{ data?: unknown[]; next?: string; raw?: unknown }>, user: Record<string, unknown> = {}) {
   const queries: URLSearchParams[] = [];
   let page = 0;
   const fetchImpl = (async (input: string | URL | Request) => {
@@ -46,6 +46,7 @@ function pipedrive(pages: Array<{ data: unknown[]; next?: string }>, user: Recor
       queries.push(url.searchParams);
       const answer = pages[page] ?? { data: [] };
       page += 1;
+      if (answer.raw !== undefined) return Response.json(answer.raw);
       return Response.json({ success: true, data: answer.data, additional_data: { next_cursor: answer.next ?? null } });
     }
     return Response.json({ success: false, error: 'no stub' }, { status: 404 });
@@ -68,7 +69,7 @@ describe('pipeline_by_stage', () => {
         next: 'NEXT1',
         data: [
           deal(1, { pipeline_id: 1, stage_id: 11, value: 1000, currency: 'DKK' }),
-          deal(2, { pipeline_id: 1, stage_id: 11, value: 500.25, currency: null }),
+          deal(2, { pipeline_id: 1, stage_id: 11, value: 500.25, currency: 'DKK' }),
           deal(3, { pipeline_id: 1, stage_id: 13, value: 746, currency: 'DKK' }),
         ],
       },
@@ -152,7 +153,7 @@ describe('pipeline_by_stage', () => {
   });
 
   it('gives currency null when the company names none, and today in UTC without a known time zone', async () => {
-    const { gw } = pipedrive([{ data: [deal(1, { pipeline_id: 1, stage_id: 12, value: 5, currency: null })] }], {
+    const { gw } = pipedrive([{ data: [deal(1, { pipeline_id: 1, stage_id: 12, value: 5, currency: 'DKK' })] }], {
       default_currency: null,
       timezone_name: 'Not/AZone',
     });
@@ -160,7 +161,25 @@ describe('pipeline_by_stage', () => {
     expect(fits(data).valid).toBe(true);
     expect(data.currency).toBeNull();
     expect(data.asOf).toBe(new Date().toISOString().slice(0, 10));
-    expect(data.totals).toEqual({ dealCount: 1, amount: 5, weightedAmount: null, withoutAmount: 0 });
+    // Without a currency to sum in, a deal with a value is not summed as if it had one.
+    expect(data.totals).toEqual({ dealCount: 1, amount: 0, weightedAmount: 0, withoutAmount: 0 });
+    expect(data.notInCurrency).toBe(1);
+  });
+
+  it('never takes a deal without a currency for the user\'s currency', async () => {
+    const { gw } = pipedrive([{ data: [deal(1, { pipeline_id: 1, stage_id: 11, value: 100, currency: null }), deal(2, { pipeline_id: 1, stage_id: 11, value: 100, currency: '' })] }]);
+    const data = (await gw.callTool('pipeline_by_stage', {})).structuredContent as Record<string, unknown>;
+    expect(fits(data).valid).toBe(true);
+    expect(data.notInCurrency).toBe(2);
+    expect(data.totals).toEqual({ dealCount: 2, amount: 0, weightedAmount: 0, withoutAmount: 0 });
+  });
+
+  it('refuses an answer without data or one that says it failed, instead of reading it as the end', async () => {
+    for (const page of [{ success: true }, { success: false, data: [] }]) {
+      const result = await pipedrive([{ raw: page }]).gw.callTool('pipeline_by_stage', {});
+      expect(result.isError).toBe(true);
+      expect(result.structuredContent).toBeUndefined();
+    }
   });
 
   it('follows a cursor after an empty page, and is not complete when a cursor cannot be sent back', async () => {
