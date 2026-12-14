@@ -27,6 +27,8 @@ import {
   listRecords,
   listUsers,
   mergeRecords,
+  PIPELINE_MAX_DEALS,
+  pipelineByStageOf,
   TARGET_KINDS,
   updateNote,
   updateRecord,
@@ -44,6 +46,7 @@ import {
   runInCallScope,
   validatePolicyConfig,
 } from '../pipedrive/policy.js';
+import { PIPELINE_BY_STAGE_OUTPUT } from '../pipeline-form.js';
 import { INTERNAL_VALUE_PATTERN, isInternalValue, isIsoDate, isRecordId, TIME_OF_DAY_PATTERN } from '../pipedrive/values.js';
 
 type ToolAnnotations =
@@ -124,6 +127,11 @@ export interface ToolDefinition<S extends z.ZodRawShape = z.ZodRawShape> {
   summary: string;
   /** Every upstream request the handler may make. */
   upstream: readonly UpstreamOperation[];
+  /**
+   * The fixed form of the answer (MCP outputSchema, JSON Schema with an object root), on a tool whose answer the server
+   * composes itself; every successful answer fits it. Published in the gateway definitions and catalog.
+   */
+  outputSchema?: { [key: string]: unknown };
   /** True when the tool can read more than its name says. */
   broad?: boolean;
   /** Write tools: what the change does. */
@@ -165,6 +173,9 @@ const change = (
 // Schemas
 
 const idSchema = (what: string) => z.number().int().positive().max(Number.MAX_SAFE_INTEGER).describe(what);
+/** An id as a number or as the string of digits an answer in a fixed form gives (pipeline_by_stage's ids are strings). */
+const flexibleId = (what: string) =>
+  z.union([z.number().int().positive().max(Number.MAX_SAFE_INTEGER), z.string().trim().regex(/^[1-9]\d{0,14}$/, 'must be a Pipedrive id (digits)')]).describe(what);
 /** An id field a write may clear with null (e.g. a deal's person). */
 const idOrNull = (what: string) => idSchema(what).nullable().optional();
 const internalValue = (what: string) =>
@@ -296,6 +307,31 @@ export const PIPEDRIVE_TOOLS: ToolDefinition[] = [
       { access: 'read', method: 'GET', path: `${V2}/stages` },
     ],
     handler: async client => listPipelines(client),
+  }),
+
+  defineTool({
+    name: 'pipedrive_pipeline_by_stage',
+    title: 'Pipeline by stage (Pipedrive)',
+    description: `The open deals summed per pipeline and stage, in the pipeline order: number of deals, value and weighted value (value times probability) in the company's default currency, with the totals; also stages with no deals. Answers "what is in the pipeline?" in one call. Won and lost deals are not counted. A deal in another currency is counted (notInCurrency) but left out of the amounts, as Pipedrive gives no converted value per deal; deals without a value (0) are counted in withoutAmount. Reads at most ${PIPELINE_MAX_DEALS.toLocaleString('en-US')} open deals; complete says whether all were read.`,
+    inputShape: {
+      pipelineId: flexibleId('Only this pipeline (id, from list_pipelines); default all.').optional(),
+      ownerId: flexibleId('Only deals owned by this user (from list_users).').optional(),
+    },
+    annotations: READ_TOOL_ANNOTATIONS,
+    returnsUpstreamContent: true,
+    summary: 'Summed the open deals per pipeline and stage.',
+    upstream: [
+      { access: 'read', method: 'GET', path: `${V1}/users/me` },
+      { access: 'read', method: 'GET', path: `${V2}/pipelines` },
+      { access: 'read', method: 'GET', path: `${V2}/stages` },
+      { access: 'read', method: 'GET', path: `${V2}/deals` },
+    ],
+    outputSchema: PIPELINE_BY_STAGE_OUTPUT,
+    handler: async (client, input) =>
+      pipelineByStageOf(client, {
+        ...(input.pipelineId === undefined ? {} : { pipelineId: Number(input.pipelineId) }),
+        ...(input.ownerId === undefined ? {} : { ownerId: Number(input.ownerId) }),
+      }),
   }),
 
   // -------------------------------------------------------------------------

@@ -81,6 +81,11 @@ export interface GatewayToolDefinition {
   riskLevel: GatewayRiskLevel;
   enabledByDefault: boolean;
   inputSchema: GatewayJsonObject;
+  /**
+   * The fixed form of the tool's answer (MCP outputSchema), as JSON Schema with an object root, on the tools whose
+   * answer the server composes itself (pipeline_by_stage). A successful call returns `structuredContent` that fits it.
+   */
+  outputSchema?: GatewayJsonObject;
 }
 
 /**
@@ -120,6 +125,8 @@ export interface GatewayToolCatalogEntry {
   readonly riskLevel: GatewayRiskLevel;
   readonly enabledByDefault: boolean;
   readonly inputSchema: { readonly [key: string]: GatewayReadonlyJsonValue };
+  /** The fixed form of the tool's answer, when it has one (see GatewayToolDefinition.outputSchema). */
+  readonly outputSchema?: { readonly [key: string]: GatewayReadonlyJsonValue };
   readonly upstream: readonly GatewayUpstreamOperation[];
   /**
    * True when the tool can read more than its name says (anything in the
@@ -200,6 +207,7 @@ function toGatewayDefinition(tool: ToolDefinition): GatewayToolDefinition {
     riskLevel: tool.annotations.readOnlyHint ? 'read' : tool.annotations.destructiveHint ? 'destructive' : 'write',
     enabledByDefault: tool.annotations.readOnlyHint,
     inputSchema: toGatewayJsonSchema(tool),
+    ...(tool.outputSchema ? { outputSchema: structuredClone(tool.outputSchema) as GatewayJsonObject } : {}),
   };
 }
 

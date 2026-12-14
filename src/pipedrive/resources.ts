@@ -3,6 +3,7 @@ import { nestedFailuresAsStatus } from '../errors.js';
 import { encodePathParam } from '../path-params.js';
 import type { QueryValue, UpstreamClient } from './client.js';
 import { startOfDay } from './values.js';
+import { amountOf, pipelineByStage, probabilityOf, todayIn, type FormDeal, type FormPipeline } from '../pipeline-form.js';
 
 /**
  * Calls to the Pipedrive API, after Pipedrive's developer documentation
@@ -478,6 +479,89 @@ export async function listPipelines(client: UpstreamClient): Promise<Json> {
           .sort((a, b) => order(a) - order(b))
           .map(row => ({ id: row.id, name: row.name ?? null, probability: row.deal_probability ?? null })),
       })),
+  };
+}
+
+/** At most this many open deals are read (20 pages of 500). */
+export const PIPELINE_MAX_DEALS = 10_000;
+/** Deals per page (Pipedrive's most on /api/v2/deals). */
+const PIPELINE_PAGE = 500;
+
+/**
+ * pipeline_by_stage (src/pipeline-form.ts): the open deals summed per pipeline and stage. Reads the company's default
+ * currency and time zone (GET /api/v1/users/me), the pipelines and stages (GET /api/v2/pipelines and /api/v2/stages,
+ * every page) and the open deals (GET /api/v2/deals?status=open, 500 a page, at most 10,000). A deal's value counts in
+ * the company currency when the deal has that currency (or none); Pipedrive gives no converted value per deal, so a
+ * deal in another currency is counted only in notInCurrency. Probabilities are percentages in Pipedrive: the deal's
+ * own when set, else its stage's deal_probability. Only ids, names of pipelines and stages, values and probabilities
+ * are passed on: no deal title, owner, person or organization.
+ */
+export async function pipelineByStageOf(client: UpstreamClient, input: { pipelineId?: number; ownerId?: number }): Promise<Json> {
+  const user = parse(me, await client.get(`${V1}/users/me`)).data;
+  const pipelinePages = await allPages(client, `${V2}/pipelines`, pipeline);
+  const stagePages = await allPages(client, `${V2}/stages`, stage);
+  const order = (entry: { order_nr?: number | null }) => entry.order_nr ?? 0;
+  const listed = pipelinePages.rows
+    .filter(entry => !entry.is_deleted && (input.pipelineId === undefined || entry.id === input.pipelineId))
+    .sort((a, b) => order(a) - order(b));
+  if (input.pipelineId !== undefined && listed.length === 0) {
+    if (!pipelinePages.complete) throw new Error('More pipelines than one answer holds, and that one was not among them. Nothing was summed.');
+    throw new Error('No pipeline with that id. Nothing was read: take the id from list_pipelines.');
+  }
+  const formPipelines: FormPipeline[] = listed.map(entry => ({
+    id: String(entry.id),
+    name: entry.name ?? null,
+    stages: stagePages.rows
+      .filter(row => row.pipeline_id === entry.id && !row.is_deleted)
+      .sort((a, b) => order(a) - order(b))
+      .map(row => ({ id: String(row.id), name: row.name ?? null, probability: probabilityOf(row.deal_probability, true) })),
+  }));
+
+  const code = user.default_currency ?? null;
+  const currency = typeof code === 'string' && /^[A-Z]{3}$/.test(code) ? code : null;
+  const deals: FormDeal[] = [];
+  let cursor: string | null = null;
+  let more = false;
+  for (let read = 0; read < PIPELINE_MAX_DEALS; ) {
+    const page = parse(
+      v2List(deal),
+      await client.get(`${V2}/deals`, {
+        status: 'open',
+        pipeline_id: input.pipelineId,
+        owner_id: input.ownerId,
+        limit: PIPELINE_PAGE,
+        cursor,
+      }),
+    );
+    const rows = page.data ?? [];
+    read += rows.length;
+    for (const row of rows) {
+      // Open only, as asked: a deal that says otherwise or is deleted is not counted.
+      if ((row.status ?? 'open') !== 'open' || row.is_deleted) continue;
+      if (input.pipelineId !== undefined && row.pipeline_id !== input.pipelineId) continue;
+      const value = amountOf(row.value);
+      const dealCurrency = row.currency ?? null;
+      const inCurrency = dealCurrency === null || dealCurrency === '' || dealCurrency === currency;
+      deals.push({
+        pipelineId: row.pipeline_id === null || row.pipeline_id === undefined ? null : String(row.pipeline_id),
+        stageId: row.stage_id === null || row.stage_id === undefined ? null : String(row.stage_id),
+        amount: inCurrency ? value : null,
+        otherCurrency: !inCurrency && value !== null && value !== 0,
+        probability: probabilityOf(row.probability, true),
+      });
+    }
+    cursor = nextCursor(page.additional_data?.next_cursor);
+    more = cursor !== null && rows.length > 0;
+    if (!more) break;
+  }
+  return {
+    ...pipelineByStage({
+      currency,
+      asOf: todayIn(user.timezone_name),
+      complete: !more && pipelinePages.complete && stagePages.complete,
+      pipelines: formPipelines,
+      deals,
+    }),
   };
 }
 

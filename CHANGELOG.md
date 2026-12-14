@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.6.0
+
+- `pipedrive_pipeline_by_stage`: the open deals summed per pipeline and stage,
+  in the pipeline order, with every stage (also those with 0 deals; won and
+  lost deals are not counted): number of deals, value and weighted value
+  (value times probability) in the company's default currency, and the
+  totals. Input `pipelineId` and `ownerId`, both optional. Reads the user's
+  company currency and time zone (`GET /api/v1/users/me`), the pipelines and
+  stages (`GET /api/v2/pipelines`, `GET /api/v2/stages`) and the open deals
+  (`GET /api/v2/deals?status=open`, 500 a page, at most 10,000; `complete`
+  says whether all were read). Pipedrive gives no converted value per deal,
+  so a deal in another currency is counted in `notInCurrency` and left out of
+  the amounts; a deal without a value (0) is counted in `withoutAmount`.
+  Probability: the deal's own, else its stage's `deal_probability`. No deal
+  title, owner, person or organization is returned.
+- The answer has a fixed form (`outputSchema`, from `src/pipeline-form.ts`),
+  the same in the HubSpot server, so a host can show one card for both.
+  Gateway definitions and catalog entries carry `outputSchema` on the tools
+  that have one.
+
 ## 0.5.1
 
 - Redaction of answers: only whole secrets and their encoded forms (as they
