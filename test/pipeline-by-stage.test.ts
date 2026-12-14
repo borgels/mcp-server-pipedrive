@@ -259,6 +259,18 @@ describe('the shared form', () => {
     expect(one(-1.15).totals.weightedAmount).toBe(-0.58);
     expect(one(12345678901234.56).totals.amount).toBe(12345678901234.56);
     expect(one(0.004).totals.amount).toBe(0);
+    // Summed exactly: 3 x 1.15 x 50 % is 1.725, and 1,000.15 x 30 % is 300.045, both rounded up.
+    const sum = (amounts: number[], probability: number) =>
+      pipelineByStage({
+        currency: 'DKK',
+        asOf: '2026-12-14',
+        complete: true,
+        pipelines: [{ id: 'p', name: 'P', stages: [{ id: 's', name: 'S', probability }] }],
+        deals: amounts.map(amount => ({ pipelineId: 'p', stageId: 's', amount, otherCurrency: false, probability: null })),
+      }).totals;
+    expect(sum([1.15, 1.15, 1.15], 0.5)).toEqual({ dealCount: 3, amount: 3.45, weightedAmount: 1.73, withoutAmount: 0 });
+    expect(sum([1000.15], 0.3).weightedAmount).toBe(300.05);
+    expect(sum([0.1, 0.2], 1).amount).toBe(0.3);
     expect(one(1.15).totals.weightedAmount).toBe(0.58);
     const huge = one(1e307);
     expect(fits(huge).valid).toBe(true);

@@ -72,20 +72,33 @@ export interface PipelineByStage {
 }
 
 /**
- * Two decimals, half away from zero as on paper: 0.575 is 0.58 and -0.575 is -0.58. Rounded on the number's shortest
- * decimal form (what String gives), so a binary 0.57499999… that reads 0.575 rounds as 0.575, and no cent of a large
- * amount is lost on the way.
+ * Money is summed exactly, as integers: an amount in millionths (AMOUNT_SCALE), a weighted amount in amount units times
+ * probability units (probabilities have at most four decimals), so 3 x 1.15 x 50 % is 1.725 and not 1.72499999…
+ * Each number is read from its shortest decimal form (what String gives), so a binary 0.57499999… that reads 0.575 is
+ * 0.575. Rounded to cents only at the end, half away from zero as on paper: 0.575 is 0.58 and -0.575 is -0.58.
  */
-function round2(value: number): number {
-  if (!Number.isFinite(value) || value === 0) return 0;
+const AMOUNT_DECIMALS = 6;
+const PROBABILITY_DECIMALS = 4;
+
+/** A number as an integer of 10^-decimals units, half away from zero beyond them. */
+function units(value: number, decimals: number): bigint {
+  if (!Number.isFinite(value) || value === 0) return 0n;
   const text = Math.abs(value).toString();
-  // Below 1e-6 String writes an exponent: far less than half a cent.
-  if (text.includes('e')) return 0;
+  // Below 1e-6 String writes an exponent: less than any unit kept here.
+  if (text.includes('e')) return 0n;
   const [whole = '0', fraction = ''] = text.split('.');
-  if (fraction.length <= 2) return value + 0;
-  let cents = BigInt(`${whole}${fraction.slice(0, 2)}`);
-  if (fraction.charCodeAt(2) >= 53 /* '5' */) cents += 1n;
-  return (Math.sign(value) * Number(cents)) / 100 + 0;
+  let result = BigInt(`${whole}${fraction.slice(0, decimals).padEnd(decimals, '0')}`);
+  if (fraction.length > decimals && fraction.charCodeAt(decimals) >= 53 /* '5' */) result += 1n;
+  return value < 0 ? -result : result;
+}
+
+/** An integer of 10^-decimals units as a number of cents, half away from zero. */
+function cents(value: bigint, decimals: number): number {
+  const step = 10n ** BigInt(decimals - 2);
+  const size = value < 0n ? -value : value;
+  let whole = size / step;
+  if ((size % step) * 2n >= step) whole += 1n;
+  return (value < 0n ? -Number(whole) : Number(whole)) / 100 + 0;
 }
 
 /** Larger than any real deal; an amount beyond it is read as no amount, so no sum can overflow to Infinity. */
@@ -116,8 +129,8 @@ export function todayIn(timeZone: string | null | undefined, now: Date = new Dat
 
 class Sum {
   dealCount = 0;
-  amount = 0;
-  weighted = 0;
+  amount = 0n;
+  weighted = 0n;
   weightKnown = true;
   withoutAmount = 0;
 
@@ -128,17 +141,18 @@ class Sum {
       this.withoutAmount += 1;
       return;
     }
-    this.amount += deal.amount;
+    const amount = units(deal.amount, AMOUNT_DECIMALS);
+    this.amount += amount;
     const probability = deal.probability ?? stageProbability;
     if (probability === null) this.weightKnown = false;
-    else this.weighted += deal.amount * probability;
+    else this.weighted += amount * units(probability, PROBABILITY_DECIMALS);
   }
 
   totals(): PipelineTotals {
     return {
       dealCount: this.dealCount,
-      amount: round2(this.amount),
-      weightedAmount: this.weightKnown ? round2(this.weighted) : null,
+      amount: cents(this.amount, AMOUNT_DECIMALS),
+      weightedAmount: this.weightKnown ? cents(this.weighted, AMOUNT_DECIMALS + PROBABILITY_DECIMALS) : null,
       withoutAmount: this.withoutAmount,
     };
   }
