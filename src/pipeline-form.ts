@@ -71,8 +71,22 @@ export interface PipelineByStage {
   }>;
 }
 
-/** Two decimals, half away from zero as on paper: 0.575 is 0.58 and -0.575 is -0.58 (read at 15 digits first). */
-const round2 = (value: number): number => (Math.sign(value) * Math.round(Number(Math.abs(value * 100).toPrecision(15)))) / 100 + 0;
+/**
+ * Two decimals, half away from zero as on paper: 0.575 is 0.58 and -0.575 is -0.58. Rounded on the number's shortest
+ * decimal form (what String gives), so a binary 0.57499999… that reads 0.575 rounds as 0.575, and no cent of a large
+ * amount is lost on the way.
+ */
+function round2(value: number): number {
+  if (!Number.isFinite(value) || value === 0) return 0;
+  const text = Math.abs(value).toString();
+  // Below 1e-6 String writes an exponent: far less than half a cent.
+  if (text.includes('e')) return 0;
+  const [whole = '0', fraction = ''] = text.split('.');
+  if (fraction.length <= 2) return value + 0;
+  let cents = BigInt(`${whole}${fraction.slice(0, 2)}`);
+  if (fraction.charCodeAt(2) >= 53 /* '5' */) cents += 1n;
+  return (Math.sign(value) * Number(cents)) / 100 + 0;
+}
 
 /** Larger than any real deal; an amount beyond it is read as no amount, so no sum can overflow to Infinity. */
 const MAX_AMOUNT = 1e15;

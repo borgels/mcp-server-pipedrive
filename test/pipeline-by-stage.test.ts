@@ -140,8 +140,8 @@ describe('pipeline_by_stage', () => {
   });
 
   it('says it is not complete when there are more open deals than it reads', async () => {
-    const rows = Array.from({ length: 500 }, (_, i) => deal(i + 1, { pipeline_id: 1, stage_id: 11, value: 10, currency: 'DKK' }));
-    const pages = Array.from({ length: 30 }, (_, i) => ({ data: rows, next: `P${i + 1}` }));
+    const rows = (page: number) => Array.from({ length: 500 }, (_, i) => deal(page * 500 + i + 1, { pipeline_id: 1, stage_id: 11, value: 10, currency: 'DKK' }));
+    const pages = Array.from({ length: 30 }, (_, i) => ({ data: rows(i), next: `P${i + 1}` }));
     const { gw, queries } = pipedrive(pages);
     const result = await gw.callTool('pipeline_by_stage', {});
     const data = result.structuredContent as { complete: boolean; totals: { dealCount: number; amount: number } };
@@ -196,14 +196,22 @@ describe('pipeline_by_stage', () => {
     const partial = (await odd.gw.callTool('pipeline_by_stage', {})).structuredContent as { complete: boolean };
     expect(odd.queries).toHaveLength(1);
     expect(partial.complete).toBe(false);
+
+    const one = deal(1, { pipeline_id: 1, stage_id: 11, value: 10, currency: 'DKK' });
+    const loop = pipedrive([{ data: [one], next: 'A' }, { data: [one], next: 'B' }, { data: [], next: 'A' }, { data: [] }]);
+    const looped = (await loop.gw.callTool('pipeline_by_stage', {})).structuredContent as { complete: boolean; totals: { dealCount: number } };
+    expect(looped.complete).toBe(false);
+    expect(looped.totals.dealCount).toBe(1);
   });
 
   it('withholds an answer that redaction would take out of its form', async () => {
-    const { fetchImpl } = pipedrive([{ data: [deal(1, { pipeline_id: 1, stage_id: 11, value: 87654321098765.4, currency: 'DKK' })] }]);
-    const gw = testGateway({ apiToken: '87654321098765.4', fetchImpl });
-    const result = await gw.callTool('pipeline_by_stage', {});
-    expect(result.isError).toBe(true);
-    expect(JSON.stringify(result)).not.toContain('87654321098765');
+    for (const name of ['pipeline_by_stage', ' pipeline_by_stage ', 'pipedrive_pipeline_by_stage']) {
+      const { fetchImpl } = pipedrive([{ data: [deal(1, { pipeline_id: 1, stage_id: 11, value: 87654321098765.4, currency: 'DKK' })] }]);
+      const gw = testGateway({ apiToken: '87654321098765.4', fetchImpl });
+      const result = await gw.callTool(name, {});
+      expect(result.isError).toBe(true);
+      expect(JSON.stringify(result)).not.toContain('87654321098765');
+    }
   });
 
   it('rounds half a cent up', async () => {
@@ -249,6 +257,8 @@ describe('the shared form', () => {
         deals: [{ pipelineId: 'p', stageId: 's', amount: amountOf(amount), otherCurrency: false, probability: null }],
       });
     expect(one(-1.15).totals.weightedAmount).toBe(-0.58);
+    expect(one(12345678901234.56).totals.amount).toBe(12345678901234.56);
+    expect(one(0.004).totals.amount).toBe(0);
     expect(one(1.15).totals.weightedAmount).toBe(0.58);
     const huge = one(1e307);
     expect(fits(huge).valid).toBe(true);

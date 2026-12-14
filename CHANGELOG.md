@@ -12,7 +12,8 @@
   stages (`GET /api/v2/pipelines`, `GET /api/v2/stages`) and the open deals
   (`GET /api/v2/deals?status=open`, 500 a page, at most 10,000; `complete`
   says whether all were read; the cursor is followed also after an empty
-  page, and a cursor the server will not send back makes it false). Pipedrive gives no converted value per deal,
+  page, a deal on two pages counts once, and a cursor the server will not
+  send back, or one already followed, makes it false). Pipedrive gives no converted value per deal,
   so a deal in another currency, or without one, is counted in `notInCurrency`
   and left out of the amounts; a deal without a value (0) is counted in `withoutAmount`.
   Probability: the deal's own, else its stage's `deal_probability`. No deal

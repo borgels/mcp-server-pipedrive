@@ -530,6 +530,8 @@ export async function pipelineByStageOf(client: UpstreamClient, input: { pipelin
   const code = user.default_currency ?? null;
   const currency = typeof code === 'string' && /^[A-Z]{3}$/.test(code) ? code : null;
   const deals: FormDeal[] = [];
+  const seen = new Set<number>();
+  const cursors = new Set<string>();
   let cursor: string | null = null;
   let more = false;
   let unreadCursor = false;
@@ -547,6 +549,9 @@ export async function pipelineByStageOf(client: UpstreamClient, input: { pipelin
     );
     const rows = rowsOf(page);
     for (const row of rows) {
+      // A deal that comes back on a later page too is counted once.
+      if (seen.has(row.id)) continue;
+      seen.add(row.id);
       // Open only, as asked: a deal that says otherwise or is deleted is not counted.
       if ((row.status ?? 'open') !== 'open' || row.is_deleted) continue;
       if (input.pipelineId !== undefined && row.pipeline_id !== input.pipelineId) continue;
@@ -563,12 +568,14 @@ export async function pipelineByStageOf(client: UpstreamClient, input: { pipelin
       });
     }
     // Pipedrive's cursor is the only end marker: an empty page with a cursor is followed, and a cursor this server will
-    // not send back means the rest was not read.
+    // not send back, or one already followed, means the rest was not read.
     const raw = page.additional_data?.next_cursor;
     cursor = nextCursor(raw);
-    unreadCursor = cursor === null && raw !== null && raw !== undefined && raw !== '';
+    unreadCursor = (cursor === null && raw !== null && raw !== undefined && raw !== '') || (cursor !== null && cursors.has(cursor));
+    if (unreadCursor) break;
     more = cursor !== null;
     if (!more) break;
+    cursors.add(cursor as string);
   }
   return {
     ...pipelineByStage({

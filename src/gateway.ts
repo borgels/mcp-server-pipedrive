@@ -595,7 +595,9 @@ function jsonResult(text: string, structuredContent: unknown): GatewayToolResult
 /** False when a successful answer of a tool with a fixed form (outputSchema) does not fit it. */
 function keepsForm(toolName: string, result: GatewayToolResult): boolean {
   if (result.isError || result.structuredContent === undefined) return true;
-  const schema = pipedriveGatewayTools.find(tool => tool.name === toolName)?.outputSchema;
+  // The tool resolved as runCall resolves it: trimmed, with or without the prefix.
+  const name = typeof toolName === 'string' ? toolName.trim() : '';
+  const schema = name ? findTool(`${TOOL_PREFIX}${stripPrefix(name)}`)?.outputSchema : undefined;
   return schema === undefined || fitsOutput(schema, result.structuredContent);
 }
 
