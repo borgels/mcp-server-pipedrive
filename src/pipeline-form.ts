@@ -98,7 +98,9 @@ function cents(value: bigint, decimals: number): number {
   const size = value < 0n ? -value : value;
   let whole = size / step;
   if ((size % step) * 2n >= step) whole += 1n;
-  return (value < 0n ? -Number(whole) : Number(whole)) / 100 + 0;
+  // Through the decimal text, so cents beyond Number.MAX_SAFE_INTEGER still give the nearest number to the amount.
+  const text = `${whole / 100n}.${String(whole % 100n).padStart(2, '0')}`;
+  return (value < 0n ? -Number(text) : Number(text)) + 0;
 }
 
 /** Larger than any real deal; an amount beyond it is read as no amount, so no sum can overflow to Infinity. */

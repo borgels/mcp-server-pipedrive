@@ -271,6 +271,8 @@ describe('the shared form', () => {
     expect(sum([1.15, 1.15, 1.15], 0.5)).toEqual({ dealCount: 3, amount: 3.45, weightedAmount: 1.73, withoutAmount: 0 });
     expect(sum([1000.15], 0.3).weightedAmount).toBe(300.05);
     expect(sum([0.1, 0.2], 1).amount).toBe(0.3);
+    expect(sum([123456789012345.67], 1)).toEqual({ dealCount: 1, amount: 123456789012345.67, weightedAmount: 123456789012345.67, withoutAmount: 0 });
+    expect(sum([-0.575], 1).amount).toBe(-0.58);
     expect(one(1.15).totals.weightedAmount).toBe(0.58);
     const huge = one(1e307);
     expect(fits(huge).valid).toBe(true);
